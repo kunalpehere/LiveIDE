@@ -1,6 +1,8 @@
 import type { WebContainer, WebContainerProcess } from "@webcontainer/api";
 import { vi } from "vitest";
 
+export const fixturePreviewUrl = "https://fixture-5173.local.webcontainer.io/";
+
 export function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
@@ -14,6 +16,7 @@ export function processFixture(exit = deferred<number>().promise) {
   const cancelOutput = vi.fn();
   const process = {
     exit, kill: vi.fn(),
+    input: new WritableStream<string>(),
     output: new ReadableStream<string>({ cancel: cancelOutput }),
   } as unknown as WebContainerProcess;
   return { process, cancelOutput };
@@ -29,7 +32,7 @@ export function runtimeFixture(settings: {
   const installs: ReturnType<typeof processFixture>[] = [];
   const servers: ReturnType<typeof processFixture>[] = [];
   const commands: ReturnType<typeof processFixture>[] = [];
-  const emitReady = (url = "http://localhost:5173") => {
+  const emitReady = (url = fixturePreviewUrl) => {
     for (const listener of listeners) listener(5173, url);
   };
   const instance = {

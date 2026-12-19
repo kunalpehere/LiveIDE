@@ -7,7 +7,11 @@ import type { editor } from "monaco-editor";
 
 const records = vi.hoisted(() => ({ sessions: [] as any[], bindings: [] as any[] }));
 vi.mock("y-monaco", () => ({ MonacoBinding: class {
-  destroy = vi.fn(); constructor() { records.bindings.push(this); }
+  destroy = vi.fn();
+  constructor(text: Y.Text, model: Pick<editor.ITextModel, "setValue">) {
+    model.setValue(text.toString());
+    records.bindings.push(this);
+  }
 } }));
 vi.mock("@/lib/collaboration-session", () => ({ CollaborationSession: class {
   awareness: Awareness; dispose = vi.fn(() => this.awareness.destroy()); retry = vi.fn();
@@ -19,11 +23,17 @@ import { collaborationRoom, PROJECT_NOTES_PATH } from "@/lib/collaboration-proto
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); records.sessions.splice(0); records.bindings.splice(0); });
 function setup(canEdit = true) {
   const changed = vi.fn(); let listener = () => {};
-  const model = { isDisposed: () => false, onDidChangeContent: (callback: () => void) => { listener = callback; return { dispose: changed }; } };
+  let value = "";
+  const model = {
+    isDisposed: () => false,
+    getValue: () => value,
+    setValue: (text: string) => { value = text; listener(); },
+    onDidChangeContent: (callback: () => void) => { listener = callback; return { dispose: changed }; },
+  };
   const instance = { getModel: () => model, deltaDecorations: vi.fn(), onDidChangeCursorSelection: () => ({ dispose: vi.fn() }) } as unknown as editor.IStandaloneCodeEditor;
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: true, data: { protocolVersion: 1, playgroundId: "project", filePath: PROJECT_NOTES_PATH, room: collaborationRoom("project", PROJECT_NOTES_PATH), revision: 1, role: canEdit ? "EDITOR" : "VIEWER", websocketUrl: "ws://localhost:1234", token: "fixture-token", user: { id: "user", name: "User", color: "#112233" } } })));
   const hook = renderHook(({ allowed }) => useCollaborativeNotes({ enabled: true, playgroundId: "project", canEdit: allowed, editorInstance: instance }), { initialProps: { allowed: canEdit } });
-  return { hook, changed, change: () => listener() };
+  return { hook, changed, change: model.setValue };
 }
 async function sync() {
   const session = records.sessions[0];
@@ -38,7 +48,7 @@ it("locks editing until hydration and keeps a separate live document across role
 });
 it("allows synced offline drafts, warns before leaving, and locks on revoked access", async () => {
   const { hook, change } = setup(); await sync();
-  act(() => { records.sessions[0].options.onState("offline", "offline"); change(); });
+  act(() => { records.sessions[0].options.onState("offline", "offline"); change("# Offline draft"); });
   expect(hook.result.current.editable).toBe(true);
   const event = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(event); expect(event.defaultPrevented).toBe(true);
   act(() => records.sessions[0].options.onState("failed", "access changed"));

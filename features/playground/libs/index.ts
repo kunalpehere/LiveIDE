@@ -1,4 +1,5 @@
-import { TemplateFile, TemplateFolder } from "./path-to-json";
+import type { TemplateFile, TemplateFolder, TemplateItem } from "./path-to-json";
+import { formatFilename } from "./filename";
 
 export function findFilePath(
   file: Pick<TemplateFile, "filename" | "fileExtension"> & { id?: string },
@@ -11,7 +12,7 @@ export function findFilePath(
         const found = walk(item, [...parents, item.folderName], matches);
         if (found) return found;
       } else {
-        const path = [...parents, item.filename + (item.fileExtension ? "." + item.fileExtension : "")].join("/");
+        const path = [...parents, formatFilename(item.filename, item.fileExtension)].join("/");
         if (matches(item, path)) return path;
       }
     }
@@ -75,6 +76,74 @@ export const generateFileId = (file: TemplateFile, rootFolder: TemplateFolder): 
   
   // Handle empty/undefined file extension
   if (path) return path;
-  const extension = file.fileExtension?.trim();
-  return `${file.filename}${extension ? `.${extension}` : ""}`;
+  return formatFilename(file.filename, file.fileExtension?.trim());
+}
+
+export function normalizeRelativePath(filePath: string): string {
+  return filePath.replace(/\\/g, "/").replace(/^\/+/, "").replace(/\/+/g, "/");
+}
+
+/** An exact lookup also reports a file that replaced an ancestor directory. */
+export function lookupTemplatePath(root: TemplateFolder, path: string) {
+  let folder = root;
+  const segments = path.split("/");
+  for (const [index, name] of segments.entries()) {
+    const entry: TemplateItem | undefined = folder.items.find(item =>
+      ("folderName" in item ? item.folderName : formatFilename(item.filename, item.fileExtension)) === name);
+    if (!entry || index === segments.length - 1) return { entry, blocked: false };
+    if (!("folderName" in entry)) return { entry: undefined, blocked: true };
+    folder = entry;
+  }
+  return { entry: undefined, blocked: false };
+}
+
+export function joinTemplateFilePath(
+  parentPath: string,
+  filename: string,
+  fileExtension: string,
+): string {
+  const name = formatFilename(filename, fileExtension);
+  return normalizeRelativePath(parentPath ? `${parentPath}/${name}` : name);
+}
+
+export function updateTemplateFileContent(
+  folder: TemplateFolder,
+  filePath: string,
+  content: string,
+): boolean {
+  const targetPath = normalizeRelativePath(filePath);
+
+  const walk = (current: TemplateFolder, parents: string[]): boolean => {
+    for (const item of current.items) {
+      if ("folderName" in item) {
+        if (walk(item, [...parents, item.folderName])) return true;
+        continue;
+      }
+
+      const candidatePath = joinTemplateFilePath(
+        parents.join("/"),
+        item.filename,
+        item.fileExtension,
+      );
+      if (candidatePath === targetPath) {
+        item.content = content;
+        return true;
+      }
+    }
+    return false;
+  };
+
+  return walk(folder, []);
+}
+
+export function isTemplateFileSelected(
+  selectedFile: ({ id?: string } & Pick<TemplateFile, "filename" | "fileExtension">) | null | undefined,
+  candidatePath: string,
+): boolean {
+  if (!selectedFile) return false;
+  if (selectedFile.id) {
+    return normalizeRelativePath(selectedFile.id) === normalizeRelativePath(candidatePath);
+  }
+  const candidateName = formatFilename(selectedFile.filename, selectedFile.fileExtension);
+  return candidateName === candidatePath.split("/").pop();
 }

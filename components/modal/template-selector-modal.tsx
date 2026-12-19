@@ -25,11 +25,12 @@ import {
   Plus,
 } from "lucide-react";
 import Image from "next/image";
-import { useState } from "react";
+import { useState, type RefObject } from "react";
 
 // TemplateSelectionModal.tsx
 type TemplateSelectionModalProps = {
   isOpen: boolean;
+  triggerRef: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
   onSubmit: (data: {
     title: string;
@@ -137,6 +138,7 @@ const templates: TemplateOption[] = [
 
 const TemplateSelectionModal = ({
   isOpen,
+  triggerRef,
   onClose,
   onSubmit,
 }: TemplateSelectionModalProps) => {
@@ -237,11 +239,18 @@ const TemplateSelectionModal = ({
         }
       }}
     >
-      <DialogContent className="sm:max-w-[800px] max-h-[90vh] overflow-y-auto">
+      <DialogContent
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain p-4 sm:max-w-[800px] sm:p-6"
+        onCloseAutoFocus={(event) => {
+          if (!triggerRef.current) return;
+          event.preventDefault();
+          triggerRef.current.focus();
+        }}
+      >
         {step === "select" ? (
           <>
             <DialogHeader>
-              <DialogTitle className="text-2xl font-bold text-[#e93f3f] flex items-center gap-2">
+              <DialogTitle className="flex items-center gap-2 pr-6 text-xl font-bold text-[#e93f3f] sm:text-2xl">
                 <Plus size={24} className="text-[#e93f3f]" />
                 Select a Template
               </DialogTitle>
@@ -251,14 +260,15 @@ const TemplateSelectionModal = ({
             </DialogHeader>
 
             <div className="flex flex-col gap-6 py-4">
-              <div className="flex flex-col sm:flex-row gap-4">
-                <div className="relative flex-1">
+              <div className="flex flex-col gap-4 md:flex-row">
+                <div className="relative min-w-0 flex-1">
                   <Search
                     className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 outline-none"
                     size={18}
                   />
                   <Input
                     placeholder="Search templates..."
+                    aria-label="Search templates"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     className="pl-10"
@@ -267,14 +277,14 @@ const TemplateSelectionModal = ({
 
                 <Tabs
                   defaultValue="all"
-                  className="w-full sm:w-auto"
+                  className="w-full md:w-auto"
                   onValueChange={(value) => {
                     if (["all", "frontend", "backend", "fullstack"].includes(value)) {
                       setCategory(value as typeof category);
                     }
                   }}
                 >
-                  <TabsList className="grid grid-cols-4 w-full sm:w-[400px]">
+                  <TabsList className="grid h-auto w-full grid-cols-2 sm:grid-cols-4 md:w-96">
                     <TabsTrigger value="all">All</TabsTrigger>
                     <TabsTrigger value="frontend">Frontend</TabsTrigger>
                     <TabsTrigger value="backend">Backend</TabsTrigger>
@@ -292,7 +302,7 @@ const TemplateSelectionModal = ({
                     filteredTemplates.map((template) => (
                       <div
                         key={template.id}
-                        className={`relative flex p-6 border rounded-lg cursor-pointer
+                        className={`relative flex min-w-0 cursor-pointer rounded-lg border p-3 pt-8 focus-within:ring-2 focus-within:ring-ring sm:p-6 sm:pt-8
                           transition-all duration-300 hover:scale-[1.02]
                           ${
                             selectedTemplate === template.id
@@ -301,7 +311,7 @@ const TemplateSelectionModal = ({
                           }`}
                         onClick={() => handleSelectTemplate(template.id)}
                       >
-                        <div className="absolute top-4 right-4 flex gap-1">
+                        <div className="absolute right-3 top-2 flex gap-1" aria-hidden="true">
                           {renderStars(template.popularity)}
                         </div>
 
@@ -311,9 +321,9 @@ const TemplateSelectionModal = ({
                           </div>
                         )}
 
-                        <div className="flex gap-4">
+                        <div className="flex min-w-0 gap-3 sm:gap-4">
                           <div
-                            className="relative w-16 h-16 flex-shrink-0 flex items-center justify-center rounded-full"
+                            className="relative flex size-10 shrink-0 items-center justify-center rounded-full sm:size-16"
                             style={{ backgroundColor: `${template.color}15` }}
                           >
                             <Image
@@ -325,7 +335,7 @@ const TemplateSelectionModal = ({
                             />
                           </div>
 
-                          <div className="flex flex-col">
+                          <div className="flex min-w-0 flex-col">
                             <div className="flex items-center gap-2 mb-1">
                               <h3 className="text-lg font-semibold">
                                 {template.name}
@@ -369,12 +379,13 @@ const TemplateSelectionModal = ({
                         <RadioGroupItem
                           value={template.id}
                           id={template.id}
+                          aria-label={template.name}
                           className="sr-only"
                         />
                       </div>
                     ))
                   ) : (
-                    <div className="col-span-2 flex flex-col items-center justify-center p-8 text-center">
+                    <div className="col-span-full flex flex-col items-center justify-center p-8 text-center">
                       <Search size={48} className="text-gray-300 mb-4" />
                       <h3 className="text-lg font-medium">
                         No templates found
@@ -388,7 +399,7 @@ const TemplateSelectionModal = ({
               </RadioGroup>
             </div>
 
-            <div className="flex justify-between gap-3 mt-4 pt-4 border-t">
+            <div className="mt-4 flex flex-wrap justify-between gap-3 border-t pt-4">
               <div className="flex items-center text-sm text-muted-foreground">
                 <Clock size={14} className="mr-1" />
                 <span>

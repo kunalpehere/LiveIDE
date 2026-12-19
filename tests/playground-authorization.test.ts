@@ -55,9 +55,29 @@ import {
   duplicateProjectById,
   editProjectById,
   getPlaygroundById,
+  getAllPlaygroundForUser,
   toggleStarMarked,
 } from "@/features/playground/actions";
 import { GET as getTemplate } from "@/app/api/template/[id]/route";
+import { GET as getPermission } from "@/app/api/playground/[id]/permission/route";
+
+it("lists the latest durable project or file timestamp without writing activity on read", async () => {
+  const older = new Date("2026-01-01T00:00:00Z");
+  const metadata = new Date("2026-01-02T00:00:00Z");
+  const files = new Date("2026-01-03T00:00:00Z");
+  mocks.currentUser.mockResolvedValue({ id: "user-a" });
+  mocks.playgroundFindMany.mockResolvedValue([
+    { id: "metadata", updatedAt: metadata, templateFiles: [{ updatedAt: older }] },
+    { id: "saved", updatedAt: older, templateFiles: [{ updatedAt: files }] },
+    { id: "new", updatedAt: older, templateFiles: [] },
+  ]);
+  expect(await getAllPlaygroundForUser()).toEqual([
+    { id: "saved", updatedAt: older, lastUpdatedAt: files },
+    { id: "metadata", updatedAt: metadata, lastUpdatedAt: metadata },
+    { id: "new", updatedAt: older, lastUpdatedAt: older },
+  ]);
+  expect(mocks.playgroundUpdate).not.toHaveBeenCalled();
+});
 
 const userA = { id: "user-a", email: "a@example.com", role: "USER" };
 const userBPlayground = {
@@ -134,6 +154,27 @@ describe("playground ownership enforcement", () => {
     await expect(response.json()).resolves.toEqual({
       error: { code: "FORBIDDEN", message: "You do not have permission to perform this action" },
     });
+  });
+
+  it("returns only the current role and hides the difference between missing and inaccessible workspaces", async () => {
+    const request = new Request("http://localhost/api/playground/playground-b/permission");
+    const params = { params: Promise.resolve({ id: userBPlayground.id }) };
+    mocks.playgroundMemberFindUnique.mockResolvedValueOnce({ role: "VIEWER" }).mockResolvedValueOnce({ role: "EDITOR" });
+    for (const role of ["VIEWER", "EDITOR"]) {
+      const response = await getPermission(request, params);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Cache-Control")).toMatch(/no-store/);
+      await expect(response.json()).resolves.toEqual({ role });
+    }
+    const revoked = await getPermission(request, params);
+    mocks.playgroundFindUnique.mockResolvedValueOnce(null);
+    const missing = await getPermission(request, params);
+    expect(revoked.status).toBe(404);
+    expect(missing.status).toBe(404);
+    for (const response of [revoked, missing]) {
+      expect(response.headers.get("Cache-Control")).toMatch(/no-store/);
+      await expect(response.json()).resolves.toEqual({ code: "ACCESS_UNAVAILABLE" });
+    }
   });
 
   it("rejects project creation when there is no authenticated user", async () => {

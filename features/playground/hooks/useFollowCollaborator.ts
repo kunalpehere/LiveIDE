@@ -1,16 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { editor } from "monaco-editor";
 import * as Y from "yjs";
 import { CollaborationSession, type CollaborationStatus } from "@/lib/collaboration-session";
 import { PROJECT_PRESENCE_PATH, PROTOCOL_VERSION, parseTokenResponse, errorResponseSchema, CollaborationProtocolError } from "@/lib/collaboration-protocol.mjs";
 import { useFileExplorer } from "./useFileExplorer";
 import { applyFollowView, fileAtPath, participantSchema, type FollowParticipant } from "../lib/follow-presence";
+import { WorkspacePermissionContext } from "./useWorkspacePermission";
 
 export function useFollowCollaborator({ enabled, playgroundId, filePath, editorInstance }: {
   enabled: boolean; playgroundId?: string; filePath?: string; editorInstance: editor.IStandaloneCodeEditor | null;
 }) {
+  const { epoch, isCurrent, onAuthorizationRejected } = useContext(WorkspacePermissionContext);
   const [participants, setParticipants] = useState<FollowParticipant[]>([]);
   const [following, setFollowing] = useState<number | null>(null);
   const [status, setStatus] = useState<CollaborationStatus | "disabled">("disabled");
@@ -44,6 +46,7 @@ export function useFollowCollaborator({ enabled, playgroundId, filePath, editorI
     const document = new Y.Doc();
     const session = new CollaborationSession({ document, WebSocket, networkEvents: window,
       isOnline: () => navigator.onLine,
+      onAuthorizationRejected,
       onState: state => {
         if (disposed) return;
         setStatus(state);
@@ -96,9 +99,9 @@ export function useFollowCollaborator({ enabled, playgroundId, filePath, editorI
       sessionRef.current = null;
       applyRef.current = () => {};
       session.awareness.off("change", update);
-      session.dispose(); document.destroy();
+      session.dispose(isCurrent?.(epoch) ?? true); document.destroy();
     };
-  }, [enabled, playgroundId, stop]);
+  }, [enabled, playgroundId, stop, epoch, isCurrent, onAuthorizationRejected]);
 
   useEffect(() => {
     const target = editorInstance;

@@ -1,31 +1,27 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import dynamic from "next/dynamic";
-import type { SpawnOptions, WebContainer, WebContainerProcess } from "@webcontainer/api";
-import { CheckCircle, Globe2, Loader2, RotateCcw, Square, XCircle } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { CheckCircle, Globe2, Loader2, RotateCcw, Square, TerminalSquare, XCircle } from "lucide-react";
 
 import { Progress } from "@/components/ui/progress";
 import { Button } from "@/components/ui/button";
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import type { RuntimePhase, StartupMetrics } from "../service/webContainerService";
 import PreviewFrame from "./preview-frame";
 import RuntimePanelBoundary from "./runtime-panel-boundary";
-import type { TerminalRef } from "./terminal";
-const TerminalComponent = dynamic(() => import("./terminal"), { ssr: false });
+import type { TerminalSessions } from "../service/terminal-sessions";
+import { TerminalPanel, type TerminalPanelMode } from "./terminal-panel";
+import styles from "./terminal-panel.module.css";
 
 interface WebContainerPreviewProps {
   canEdit?: boolean;
   projectId?: string;
-  instance: WebContainer | null;
   phase: RuntimePhase;
+  runId?: number | null;
   serverUrl: string | null;
   error: string | null;
   startup?: StartupMetrics | null;
-  spawnProcess: (
-    command: string,
-    args?: string[],
-    options?: SpawnOptions,
-  ) => Promise<WebContainerProcess>;
+  terminalSessions: TerminalSessions;
   subscribeOutput: (listener: (data: string) => void) => () => void;
   onRetry: () => void;
   onStop: () => void;
@@ -43,45 +39,54 @@ export default function WebContainerPreview(props: WebContainerPreviewProps) {
 }
 
 function RuntimePanel({
-  instance,
   phase,
+  runId,
   serverUrl,
   error,
   startup,
-  spawnProcess,
+  terminalSessions,
   subscribeOutput,
   onRetry,
   onStop,
   canEdit = true,
 }: WebContainerPreviewProps) {
-  const terminalRef = useRef<TerminalRef>(null);
-
-  useEffect(
-    () => subscribeOutput(data => terminalRef.current?.writeToTerminal(data)),
-    [subscribeOutput],
-  );
+  const [mode, setMode] = useState<TerminalPanelMode>("normal");
+  const focusOnChange = useRef(false);
+  const reopen = useRef<HTMLButtonElement>(null);
+  const terminal = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!focusOnChange.current) return;
+    focusOnChange.current = false;
+    (mode === "minimized" ? reopen.current : terminal.current)?.focus();
+  }, [mode]);
 
   const activeStep = steps.findIndex(step => step.phase === phase);
-  const progress = phase === "ready" ? 100 : Math.max(0, ((activeStep + 1) / steps.length) * 100);
+  const progress = Math.max(0, (activeStep / steps.length) * 100);
 
   return (
-    <div className="flex h-full w-full flex-col bg-background">
-      <div className="flex h-10 shrink-0 items-center justify-between border-b bg-muted/20 px-3">
+    <div className="h-full w-full overflow-y-auto bg-background" data-runtime-run={runId ?? undefined}>
+      <ResizablePanelGroup direction="vertical" className={`${styles.layout} ${canEdit ? "min-h-[360px]" : ""}`} data-mode={canEdit ? mode : "normal"}>
+        <ResizablePanel id="runtime-preview" order={1} defaultSize={57} minSize={27} className={styles.preview}>
+          <div className="flex h-full min-w-0 flex-col overflow-y-auto">
+      <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-x-2 border-b bg-muted/20 px-3">
         <div className="flex items-center gap-2 text-xs font-medium">
           <Globe2 className="size-3.5 text-muted-foreground" />
           Preview
-          <span className={`size-1.5 rounded-full ${phase === "ready" ? "bg-emerald-500" : "bg-amber-500"}`} />
         </div>
         <div className="flex items-center gap-1">
+          {canEdit && mode === "minimized" && <Button ref={reopen} variant="ghost" size="sm" onClick={() => {
+            focusOnChange.current = true;
+            setMode("normal");
+          }}><TerminalSquare className="size-3.5" /> Show terminal</Button>}
           <Button variant="ghost" size="sm" onClick={onStop} disabled={!canEdit || ["idle", "stopped", "failed", "unsupported"].includes(phase)} aria-label="Stop runtime">
             <Square className="size-3.5" /> Stop
           </Button>
-          <Button variant="ghost" size="sm" onClick={onRetry} aria-label="Restart runtime" disabled={!canEdit || phase !== "ready"}>
+          <Button variant="ghost" size="sm" onClick={onRetry} aria-label="Restart runtime" title="Restart the development server and stop running terminals" disabled={!canEdit || phase !== "ready"}>
             <RotateCcw className="size-3.5" /> Restart
           </Button>
         </div>
       </div>
-      {startup && <div className="border-b px-3 py-2 text-xs text-muted-foreground" aria-live="polite" data-testid="runtime-startup">
+      {startup && <div className="shrink-0 border-b px-3 py-2 text-xs text-muted-foreground" aria-live="polite" data-testid="runtime-startup">
         {startup.kind === "cold" ? "Cold startup" : "Warm startup"}
         {startup.totalMs !== null && ` · ${(startup.totalMs / 1000).toFixed(2)}s total`}
         <div className="mt-1">
@@ -105,13 +110,19 @@ function RuntimePanel({
           <Button variant="outline" onClick={onRetry}>Start runtime</Button>
         </div>
       ) : serverUrl && phase === "ready" ? (
-        <PreviewFrame key={serverUrl} url={serverUrl} onRestart={onRetry} />
+        <PreviewFrame key={`${runId}:${serverUrl}`} url={serverUrl} onRestart={onRetry} />
+      ) : phase === "ready" ? (
+        <div role="alert" className="p-6 text-sm">The runtime has no preview address. Check the runtime output or restart it.</div>
       ) : (
         <div className="min-h-0 flex-1 p-6">
+          <p role="status" className="mb-3 text-sm">
+            {phase === "starting" ? "Waiting for the development server to publish a preview address…" :
+              activeStep >= 0 ? `${steps[activeStep].label}…` : "Waiting for project files…"}
+          </p>
           <Progress value={progress} className="mb-6 h-1" />
           <div className="space-y-3">
             {steps.map((step, index) => {
-              const complete = phase === "ready" || index < activeStep;
+              const complete = index < activeStep;
               const active = index === activeStep;
               return (
                 <div className="flex items-center gap-3" key={step.phase}>
@@ -132,16 +143,21 @@ function RuntimePanel({
         </div>
       )}
 
-      {canEdit && <div className="h-56 shrink-0 border-t">
-        <TerminalComponent
-          ref={terminalRef}
-          webContainerInstance={instance}
-          runtimeReady={phase === "ready"}
-          spawnProcess={spawnProcess}
-          theme="dark"
-          className="h-full"
-        />
-      </div>}
+          </div>
+        </ResizablePanel>
+        {canEdit && <>
+          <ResizableHandle withHandle aria-label="Resize terminal height" className={styles.handle} />
+          <ResizablePanel id="runtime-terminal" order={2} defaultSize={43} minSize={30} maxSize={73} className={styles.terminal}>
+            <div ref={terminal} tabIndex={-1} className="h-full min-w-0">
+              <TerminalPanel sessions={terminalSessions} runtimeReady={phase === "ready"} mode={mode}
+                onModeChange={next => {
+                  focusOnChange.current = next === "minimized";
+                  setMode(next);
+                }} subscribeRuntimeOutput={subscribeOutput} />
+            </div>
+          </ResizablePanel>
+        </>}
+      </ResizablePanelGroup>
     </div>
   );
 }

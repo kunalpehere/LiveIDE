@@ -29,7 +29,7 @@ export default function ProjectNotes({ playgroundId, enabled, canEdit, open, onC
         <p className="text-xs text-muted-foreground">Shared Markdown notes. Source files, snapshots, and runtime stay separate.</p>
         <p className="text-xs" role="status">Notes: {notes.status}{!canEdit && " · read-only"}</p>
         {notes.message && <p className="text-xs" role="status">{notes.message}</p>}
-        {notes.status === "connected" && <p className="text-xs text-muted-foreground">Shared live. The service checkpoints changes automatically.</p>}
+        {notes.status === "connected" && !notes.message && <p className="text-xs text-muted-foreground">Shared live. The service checkpoints changes automatically.</p>}
         {notes.status === "failed" && <Button size="sm" variant="outline" onClick={notes.retry}>Retry notes connection</Button>}
         <div className="flex gap-2"><Button size="sm" variant={!preview ? "secondary" : "outline"} aria-pressed={!preview} onClick={() => setPreview(false)}>Edit notes</Button><Button size="sm" variant={preview ? "secondary" : "outline"} aria-pressed={preview} onClick={() => setPreview(true)}>Preview notes</Button></div>
       </div>

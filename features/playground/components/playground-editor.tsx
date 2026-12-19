@@ -3,7 +3,10 @@
 import { useRef, useEffect, useCallback, useState, useMemo } from "react"
 import Editor, { loader, type Monaco } from "@monaco-editor/react"
 import { configureMonaco, defaultEditorOptions, getEditorLanguage } from "@/features/playground/libs/editor-config"
-import type { TemplateFile } from "@/features/playground/libs/path-to-json"
+import { formatFilename } from "@/features/playground/libs/filename"
+import type { TemplateFile, TemplateFolder } from "@/features/playground/libs/path-to-json"
+import { disposeClosedModels, workspaceModelPath } from "../libs/workspace-monaco"
+import { useWorkspaceMonaco } from "../hooks/useWorkspaceMonaco"
 import type { CancellationToken, IDisposable, Position, editor, languages } from "monaco-editor"
 import { useCollaborativeEditor } from "@/features/playground/hooks/useCollaborativeEditor"
 import { Users } from "lucide-react"
@@ -25,6 +28,8 @@ interface PlaygroundEditorProps {
   playgroundId?: string
   filePath?: string
   activeFile: TemplateFile | undefined
+  templateData: TemplateFolder | null
+  openFilePaths: string[]
   content: string
   onContentChange: (value: string) => void
   suggestion: string | null
@@ -41,6 +46,8 @@ export const PlaygroundEditor = ({
   playgroundId,
   filePath,
   activeFile,
+  templateData,
+  openFilePaths,
   content,
   onContentChange,
   suggestion,
@@ -53,15 +60,21 @@ export const PlaygroundEditor = ({
   const editorRef = useRef<CodeEditor | null>(null)
   const [editorInstance, setEditorInstance] = useState<CodeEditor | null>(null)
   const monacoRef = useRef<Monaco | null>(null)
-  const inlineCompletionProviderRef = useRef<IDisposable | null>(null)
   const editorListenersRef = useRef<IDisposable[]>([])
   const ownedModelsRef = useRef(new Set<editor.ITextModel>())
   const options = useMemo(() => ({ ...defaultEditorOptions, readOnly }), [readOnly])
-  const handleContentChange = useCallback((value: string | undefined) => {
-    if (!readOnly) onContentChange(value || "")
-  }, [readOnly, onContentChange])
   const fileExtension = activeFile?.fileExtension || ""
-  const modelPath = `liveide:///${encodeURIComponent(playgroundId || "local")}/${(filePath || `${activeFile?.filename || "untitled"}.${fileExtension}`).split("/").map(encodeURIComponent).join("/")}`
+  const resolvedPath = filePath || formatFilename(activeFile?.filename || "untitled", fileExtension)
+  const workspace = playgroundId || "local"
+  const modelPath = workspaceModelPath(workspace, resolvedPath)
+  const handleContentChange = useCallback((value: string | undefined) => {
+    const model = editorRef.current?.getModel()
+    const monaco = monacoRef.current
+    if (!readOnly && model && monaco && model.uri.toString() === monaco.Uri.parse(modelPath).toString()) {
+      onContentChange(value || "")
+    }
+  }, [readOnly, modelPath, onContentChange])
+  useWorkspaceMonaco(editorInstance ? monacoRef.current : null, workspace, templateData)
   const currentSuggestionRef = useRef<{
     text: string
     position: { line: number; column: number }
@@ -69,6 +82,7 @@ export const PlaygroundEditor = ({
   } | null>(null)
   const isAcceptingSuggestionRef = useRef(false)
   const suggestionAcceptedRef = useRef(false)
+  const acceptedTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const suggestionVisibleContextRef = useRef<editor.IContextKey<boolean> | null>(null)
   const onTriggerSuggestionRef = useRef(onTriggerSuggestion)
   const collaboration = useCollaborativeEditor({
@@ -84,9 +98,12 @@ export const PlaygroundEditor = ({
 
   // Create inline completion provider
   const createInlineCompletionProvider = useCallback(
-    (monaco: Monaco) => {
+    (monaco: Monaco, model: editor.ITextModel) => {
       return {
-        provideInlineCompletions: async (_model: editor.ITextModel, position: Position, _context: languages.InlineCompletionContext, _token: CancellationToken) => {
+        provideInlineCompletions: (requestedModel: editor.ITextModel, position: Position, _context: languages.InlineCompletionContext, token: CancellationToken) => {
+          if (token.isCancellationRequested || requestedModel !== model || editorRef.current?.getModel() !== model) {
+            return { items: [] }
+          }
           // Don't provide completions if we're currently accepting or have already accepted
           if (isAcceptingSuggestionRef.current || suggestionAcceptedRef.current) {
             return { items: [] }
@@ -200,7 +217,8 @@ export const PlaygroundEditor = ({
       isAcceptingSuggestionRef.current = false
 
       // Keep accepted flag for longer to prevent immediate re-acceptance
-      setTimeout(() => {
+      clearTimeout(acceptedTimerRef.current)
+      acceptedTimerRef.current = setTimeout(() => {
         suggestionAcceptedRef.current = false
       }, 1000)
     }
@@ -227,20 +245,16 @@ export const PlaygroundEditor = ({
 
   // Update inline completions when suggestion changes
   useEffect(() => {
-    if (!editorRef.current || !monacoRef.current) return
+    if (!editorInstance || !monacoRef.current) return
 
-    const editor = editorRef.current
+    const editor = editorInstance
     const monaco = monacoRef.current
+    const model = editor.getModel()
+    if (!model || model.uri.toString() !== monaco.Uri.parse(modelPath).toString()) return
 
     // Don't update if we're in the middle of accepting a suggestion
     if (isAcceptingSuggestionRef.current || suggestionAcceptedRef.current) {
       return
-    }
-
-    // Dispose previous provider
-    if (inlineCompletionProviderRef.current) {
-      inlineCompletionProviderRef.current.dispose()
-      inlineCompletionProviderRef.current = null
     }
 
     // Clear current suggestion reference
@@ -252,25 +266,20 @@ export const PlaygroundEditor = ({
       currentSuggestionRef.current = { text: suggestion, position: suggestionPosition, id: generateSuggestionId() }
       suggestionVisibleContextRef.current?.set(true)
       const language = getEditorLanguage(fileExtension)
-      const provider = createInlineCompletionProvider(monaco)
-
-      inlineCompletionProviderRef.current = monaco.languages.registerInlineCompletionsProvider(language, provider)
+      const provider = monaco.languages.registerInlineCompletionsProvider(language, createInlineCompletionProvider(monaco, model))
 
       // Small delay to ensure editor is ready, then trigger suggestions
-      setTimeout(() => {
-        if (editorRef.current && !isAcceptingSuggestionRef.current && !suggestionAcceptedRef.current) {
+      const timer = setTimeout(() => {
+        if (editorRef.current === editor && editor.getModel() === model && !isAcceptingSuggestionRef.current && !suggestionAcceptedRef.current) {
           editor.trigger("ai", "editor.action.inlineSuggest.trigger", null)
         }
       }, 50)
-    }
-
-    return () => {
-      if (inlineCompletionProviderRef.current) {
-        inlineCompletionProviderRef.current.dispose()
-        inlineCompletionProviderRef.current = null
+      return () => {
+        clearTimeout(timer)
+        provider.dispose()
       }
     }
-  }, [suggestion, suggestionPosition, fileExtension, createInlineCompletionProvider])
+  }, [editorInstance, modelPath, suggestion, suggestionPosition, fileExtension, createInlineCompletionProvider])
 
   const handleEditorDidMount = (editor: CodeEditor, monaco: Monaco) => {
     editorListenersRef.current.forEach(listener => listener.dispose());
@@ -287,7 +296,13 @@ export const PlaygroundEditor = ({
       if (model) ownedModelsRef.current.add(model)
     }
     rememberModel()
-    editorListenersRef.current.push(editor.onDidChangeModel(rememberModel))
+    editorListenersRef.current.push(editor.onDidChangeModel(() => {
+      rememberModel()
+      clearTimeout(acceptedTimerRef.current)
+      suggestionAcceptedRef.current = false
+      currentSuggestionRef.current = null
+      suggestionVisibleContextRef.current?.set(false)
+    }))
     setEditorInstance(editor)
     monacoRef.current = monaco
     suggestionVisibleContextRef.current = editor.createContextKey("liveideAiSuggestionVisible", false)
@@ -423,27 +438,14 @@ export const PlaygroundEditor = ({
     }))
     }
 
-    if (typeof updateEditorLanguage === 'function') {
-      updateEditorLanguage()
-    }
   }
 
-  const updateEditorLanguage = useCallback(() => {
-    if (!fileExtension || !monacoRef.current || !editorRef.current) return
-    const model = editorRef.current.getModel()
-    if (!model) return
-
-    const language = getEditorLanguage(fileExtension)
-    try {
-      monacoRef.current.editor.setModelLanguage(model, language)
-    } catch (error) {
-      console.warn("Failed to set editor language:", error)
-    }
-  }, [fileExtension])
-
   useEffect(() => {
-    updateEditorLanguage()
-  }, [updateEditorLanguage])
+    const monaco = monacoRef.current
+    if (!monaco || !editorInstance) return
+    const open = new Set(openFilePaths.map(path => monaco.Uri.parse(workspaceModelPath(workspace, path)).toString()))
+    disposeClosedModels(ownedModelsRef.current, editorInstance.getModel(), open)
+  }, [editorInstance, modelPath, openFilePaths, workspace])
 
   // Cleanup on unmount
   useEffect(() => {
@@ -458,10 +460,7 @@ export const PlaygroundEditor = ({
         if (model !== currentModel && !model.isDisposed()) model.dispose()
       })
       ownedModels.clear()
-      if (inlineCompletionProviderRef.current) {
-        inlineCompletionProviderRef.current.dispose()
-        inlineCompletionProviderRef.current = null
-      }
+      clearTimeout(acceptedTimerRef.current)
       suggestionVisibleContextRef.current = null
     }
   }, [])
@@ -490,6 +489,7 @@ export const PlaygroundEditor = ({
           <span className={`h-2 w-2 rounded-full ${collaboration.status === "connected" ? "bg-green-500" : collaboration.status === "failed" ? "bg-red-500" : "bg-amber-500"}`} />
           <Users className="h-3 w-3" />
           {collaboration.status === "connected" ? `${collaboration.participantCount} online` : collaboration.errorMessage || collaboration.status}
+          {collaboration.status === "connected" && collaboration.errorMessage && <span role="status">{collaboration.errorMessage}</span>}
           {collaboration.status === "failed" && <button type="button" onClick={collaboration.retry} className="ml-2 underline">Retry collaboration</button>}
         </div>
       )}

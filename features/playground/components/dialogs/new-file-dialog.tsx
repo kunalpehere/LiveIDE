@@ -12,6 +12,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import React from "react";
+import { parseFilename } from "../../libs/filename";
 
 interface NewFileDialogProps {
   isOpen: boolean;
@@ -21,15 +22,20 @@ interface NewFileDialogProps {
 
 function NewFileDialog({ isOpen, onClose, onCreateFile }: NewFileDialogProps) {
   const [filename, setFilename] = React.useState("");
-  const [extension, setExtension] = React.useState("js");
+  const [extension, setExtension] = React.useState("");
+  const [error, setError] = React.useState("");
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (filename.trim()) {
-      onCreateFile(filename.trim(), extension.trim() || "js");
-      setFilename("");
-      setExtension("js");
+    const parsed = parseFilename(filename, extension);
+    if ("error" in parsed) {
+      setError(parsed.error);
+      return;
     }
+    onCreateFile(parsed.filename, parsed.fileExtension);
+    setFilename("");
+    setExtension("");
+    setError("");
   };
 
   return (
@@ -38,7 +44,7 @@ function NewFileDialog({ isOpen, onClose, onCreateFile }: NewFileDialogProps) {
         <DialogHeader>
           <DialogTitle>Create New File</DialogTitle>
           <DialogDescription>
-            Enter a name for the new file and select its extension.
+            Enter the full filename, or enter a base name and an optional extension.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit}>
@@ -50,24 +56,24 @@ function NewFileDialog({ isOpen, onClose, onCreateFile }: NewFileDialogProps) {
               <Input
                 id="filename"
                 value={filename}
-                onChange={(e) => setFilename(e.target.value)}
+                onChange={(e) => { setFilename(e.target.value); setError(""); }}
                 className="col-span-2"
                 autoFocus
-                placeholder="main"
+                placeholder="Dockerfile"
               />
             </div>
             <div className="grid grid-cols-3 items-center gap-4">
               <Label htmlFor="extension" className="text-right">
-                Extension
+                Extension (optional)
               </Label>
               <Input
                 id="extension"
                 value={extension}
-                onChange={(e) => setExtension(e.target.value)}
+                onChange={(e) => { setExtension(e.target.value); setError(""); }}
                 className="col-span-2"
-                placeholder="js"
               />
             </div>
+            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>
@@ -83,4 +89,4 @@ function NewFileDialog({ isOpen, onClose, onCreateFile }: NewFileDialogProps) {
   );
 }
 
-export default NewFileDialog;   
+export default NewFileDialog;

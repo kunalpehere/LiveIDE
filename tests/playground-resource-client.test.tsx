@@ -8,6 +8,41 @@ import { usePlayground } from "@/features/playground/hooks/usePlayground";
 const content = { folderName: "Root", items: [{ filename: "App", fileExtension: "tsx", content: "saved content" }] };
 describe("project loading and resource feedback", () => {
   beforeEach(() => vi.clearAllMocks());
+  it("rehydrates distinct nested duplicate-basename file content", async () => {
+    const duplicateTree = {
+      folderName: "Root",
+      items: [
+        { folderName: "components", items: [
+          { filename: "button", fileExtension: "tsx", content: 'export const source = "COMPONENTS";' },
+        ] },
+        { folderName: "views", items: [
+          { filename: "button", fileExtension: "tsx", content: 'export const source = "VIEWS_EDITED";' },
+        ] },
+      ],
+    };
+    mocks.load.mockResolvedValue({
+      id: "project",
+      title: "Project",
+      template: "REACT",
+      accessRole: "OWNER",
+      templateFiles: [{ content: duplicateTree, version: 4 }],
+    });
+
+    const hook = renderHook(() => usePlayground("project"));
+    await waitFor(() => expect(hook.result.current.isLoading).toBe(false));
+    expect(hook.result.current.templateData).toEqual(duplicateTree);
+
+    const components = hook.result.current.templateData?.items[0];
+    const views = hook.result.current.templateData?.items[1];
+    expect(components).toMatchObject({
+      folderName: "components",
+      items: [{ filename: "button", fileExtension: "tsx", content: 'export const source = "COMPONENTS";' }],
+    });
+    expect(views).toMatchObject({
+      folderName: "views",
+      items: [{ filename: "button", fileExtension: "tsx", content: 'export const source = "VIEWS_EDITED";' }],
+    });
+  });
   it.each([content, JSON.stringify(content)])("loads persisted JSON objects and serialized trees without replacing them with a starter", async saved => {
     mocks.load.mockResolvedValue({ id: "project", title: "Project", template: "REACT", accessRole: "OWNER", templateFiles: [{ content: saved, version: 4 }] });
     const hook = renderHook(() => usePlayground("project"));

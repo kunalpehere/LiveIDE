@@ -32,11 +32,13 @@ export class SharedRuntimeSession {
     playgroundId: string; canEdit: boolean;
     onChange: (state: CollaborationStatus, peers: RuntimePeer[], message?: string) => void;
     execute: (operation: RuntimeOperation) => void | Promise<void>;
+    onAuthorizationRejected?: () => void;
     fetch?: typeof fetch;
     createTransport?: (options: ConstructorParameters<typeof CollaborationSession>[0]) => CollaborationSession;
   }) {
     this.transport = (options.createTransport ?? (settings => new CollaborationSession(settings)))({
       document: this.document, WebSocket, networkEvents: window, isOnline: () => navigator.onLine,
+      onAuthorizationRejected: options.onAuthorizationRejected,
       getToken: async signal => {
         const response = await this.fetch("/api/collaboration/token", { method: "POST", signal, headers: { "content-type": "application/json" }, body: JSON.stringify({ protocolVersion: PROTOCOL_VERSION, playgroundId: options.playgroundId, filePath: PROJECT_RUNTIME_PATH }) });
         const body: unknown = await response.json().catch(() => null);

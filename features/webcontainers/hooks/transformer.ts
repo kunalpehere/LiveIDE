@@ -1,4 +1,5 @@
 import type { FileSystemTree } from "@webcontainer/api";
+import { formatFilename } from "@/features/playground/libs/filename";
 import type { TemplateFolder, TemplateItem } from "@/features/playground/libs/path-to-json";
 
 function isFolder(item: TemplateItem): item is TemplateFolder {
@@ -7,7 +8,7 @@ function isFolder(item: TemplateItem): item is TemplateFolder {
 
 function itemName(item: TemplateItem) {
   if (isFolder(item)) return item.folderName;
-  return item.fileExtension ? `${item.filename}.${item.fileExtension}` : item.filename;
+  return formatFilename(item.filename, item.fileExtension);
 }
 
 function processItem(item: TemplateItem): FileSystemTree[string] {

@@ -1,4 +1,5 @@
 import * as React from "react"
+import { toast } from "sonner"
 import {
   AlertDialog,
   AlertDialogContent,
@@ -17,7 +18,7 @@ interface DeleteDialogProps {
   title?: string
   description?: string
   itemName?: string
-  onConfirm: () => void
+  onConfirm: () => void | boolean | Promise<void | boolean>
   confirmLabel?: string
   cancelLabel?: string
 }
@@ -32,8 +33,28 @@ export function DeleteDialog({
   confirmLabel = "Delete",
   cancelLabel = "Cancel",
 }: DeleteDialogProps) {
+  const submitting = React.useRef(false)
+  const [pending, setPending] = React.useState(false)
+
+  const confirm = async (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault()
+    if (submitting.current) return
+    submitting.current = true
+    setPending(true)
+    try {
+      if (await onConfirm() !== false) setIsOpen(false)
+    } catch {
+      toast.error("Could not verify the deletion. Review the workspace before retrying.")
+    } finally {
+      submitting.current = false
+      setPending(false)
+    }
+  }
+
   return (
-    <AlertDialog open={isOpen} onOpenChange={setIsOpen}>
+    <AlertDialog open={isOpen} onOpenChange={open => {
+      if (!submitting.current) setIsOpen(open)
+    }}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
@@ -42,9 +63,10 @@ export function DeleteDialog({
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>{cancelLabel}</AlertDialogCancel>
+          <AlertDialogCancel disabled={pending}>{cancelLabel}</AlertDialogCancel>
           <AlertDialogAction
-            onClick={onConfirm}
+            onClick={confirm}
+            disabled={pending}
             className={cn(
               "bg-destructive text-destructive-foreground hover:bg-destructive/90"
             )}

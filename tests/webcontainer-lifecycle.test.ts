@@ -13,6 +13,136 @@ function serviceFor(...args: ConstructorParameters<typeof WebContainerSessionSer
 }
 afterEach(() => { services.splice(0).forEach(service => service.teardown()); vi.useRealTimers(); });
 
+it("keeps a deferred source setup on the running server after terminal activity, but reinstalls on explicit restart", async () => {
+  const runtime = runtimeFixture();
+  const boot = vi.fn().mockResolvedValue(runtime.instance);
+  const service = serviceFor(boot);
+  const initial = { ...files, "main.js": { file: { contents: "original" } }, "temporary.txt": { file: { contents: "temporary" } } };
+  await service.setup("a", initial);
+  const original = service.getState();
+  const removalExit = deferred<number>();
+  vi.mocked(runtime.instance.spawn).mockResolvedValueOnce(processFixture(removalExit.promise).process);
+  const removing = service.syncExplorer({ kind: "remove", path: "temporary.txt", entries: [{ kind: "file", path: "temporary.txt" }] });
+  const updated = { ...files, "main.js": { file: { contents: "saved" } } };
+  const deferredSetup = service.setup("a", updated);
+  await flushRuntime();
+  const shell = service.terminalRuntime("a")!;
+  await shell.spawn("jsh", []);
+  removalExit.resolve(0);
+  await expect(removing).resolves.toBe("synced");
+  await deferredSetup;
+  await expect(service.writeFile("main.js", "saved", "a", true)).resolves.toBe("synced");
+  expect(runtime.instance.fs.writeFile).toHaveBeenCalledWith("main.js", "saved");
+  expect(service.getState()).toMatchObject({ runId: original.runId, phase: "ready", serverUrl: original.serverUrl });
+  expect(runtime.instance.mount).toHaveBeenCalledOnce();
+  expect(runtime.installs).toHaveLength(1);
+  expect(runtime.servers).toHaveLength(1);
+  expect(shell.signal.aborted).toBe(false);
+
+  await service.restart();
+  expect(boot).toHaveBeenCalledOnce();
+  expect(runtime.installs).toHaveLength(2);
+  expect(runtime.servers).toHaveLength(2);
+  expect(runtime.servers[0].process.kill).toHaveBeenCalledOnce();
+  expect(shell.signal.aborted).toBe(true);
+  expect(service.getState().runId).not.toBe(original.runId);
+});
+
+it.each(["package.json", "package-lock.json", "npm-shrinkwrap.json", ".npmrc"])("revalidates when %s changes after terminal use", async path => {
+  const runtime = runtimeFixture();
+  const service = serviceFor(async () => runtime.instance);
+  await service.setup("a", files);
+  const before = service.getState().runId;
+  await service.spawn("node", ["-v"]);
+  await service.setup("a", { ...files, [path]: { file: { contents: '{"name":"profile"}' } } });
+  expect(service.getState().runId).not.toBe(before);
+  expect(runtime.installs).toHaveLength(2);
+  expect(runtime.servers).toHaveLength(2);
+});
+
+it("keeps source-sensitive installs conservative when a source consumed by a lifecycle script changes", async () => {
+  const runtime = runtimeFixture();
+  const service = serviceFor(async () => runtime.instance);
+  const manifest = { file: { contents: '{"scripts":{"prepare":"node build.js"}}' } };
+  await service.setup("a", { "package.json": manifest, "build.js": { file: { contents: "before" } } });
+  await service.setup("a", { "package.json": manifest, "build.js": { file: { contents: "after" } } });
+  expect(runtime.installs).toHaveLength(2);
+});
+
+it("installs the latest manifest before launching a server if dependency inputs change during installation", async () => {
+  const install = deferred<number>();
+  const runtime = runtimeFixture({ installExits: [install.promise] });
+  const service = serviceFor(async () => runtime.instance);
+  const starting = service.setup("a", files);
+  await flushRuntime();
+  await expect(service.writeFile("package.json", '{"name":"new"}')).resolves.toBe("pending");
+  expect(runtime.servers).toHaveLength(0);
+  install.resolve(0);
+  await starting;
+  expect(runtime.instance.fs.writeFile).toHaveBeenCalledWith("package.json", '{"name":"new"}');
+  expect(runtime.installs).toHaveLength(2);
+  expect(runtime.servers).toHaveLength(1);
+  expect(service.getState().phase).toBe("ready");
+});
+
+it("withholds a preview if a direct dependency write supersedes the inputs during server startup", async () => {
+  const runtime = runtimeFixture({ autoReady: false });
+  const service = serviceFor(async () => runtime.instance);
+  const ready = expect(service.setup("a", files)).rejects.toThrow("Dependency inputs changed");
+  await flushRuntime();
+  expect(service.getState().phase).toBe("starting");
+  await expect(service.writeFile("package-lock.json", '{"name":"changed"}')).resolves.toBe("pending");
+  runtime.emitReady();
+  await ready;
+  expect(service.getState()).toMatchObject({ phase: "failed", serverUrl: null });
+  expect(runtime.servers[0].process.kill).toHaveBeenCalledOnce();
+});
+
+it("fails startup when a queued dependency write fails, then retries with the latest saved manifest", async () => {
+  const install = deferred<number>();
+  const runtime = runtimeFixture({ installExits: [install.promise] });
+  vi.mocked(runtime.instance.fs.writeFile).mockRejectedValueOnce(new Error("disk write failed"));
+  const service = serviceFor(async () => runtime.instance);
+  const starting = service.setup("a", files);
+  const failed = expect(starting).rejects.toThrow("Could not synchronize dependency inputs");
+  await flushRuntime();
+  const manifest = '{"name":"latest"}';
+  await expect(service.writeFile("package.json", manifest)).resolves.toBe("pending");
+  const saved = { "package.json": { file: { contents: manifest } } };
+  expect(service.setup("a", saved)).toBe(starting);
+  install.resolve(0);
+  await failed;
+  expect(service.getState()).toMatchObject({ phase: "failed", serverUrl: null });
+  expect(runtime.installs).toHaveLength(1);
+  expect(runtime.servers).toHaveLength(0);
+  await service.restart();
+  expect(runtime.instance.mount).toHaveBeenLastCalledWith(saved);
+  expect(runtime.installs).toHaveLength(2);
+  expect(service.getState().phase).toBe("ready");
+});
+
+it("shares repeated retries for the same snapshot even when the mount is in progress", async () => {
+  const runtime = runtimeFixture();
+  const mount = deferred<void>();
+  const boot = vi.fn().mockRejectedValueOnce(new Error("initial boot failed")).mockResolvedValue(runtime.instance);
+  const service = serviceFor(boot);
+  await expect(service.setup("a", files)).rejects.toThrow("initial boot failed");
+  vi.mocked(runtime.instance.mount).mockReturnValueOnce(mount.promise);
+  const retry = service.restart();
+  // Observe cancellation on the regression path while allowing the assertion to fail.
+  void retry.catch(() => undefined);
+  await flushRuntime();
+  expect(runtime.instance.mount).toHaveBeenCalledOnce();
+  const repeated = service.restart();
+  void repeated.catch(() => undefined);
+  expect(repeated).toBe(retry);
+  mount.resolve();
+  await retry;
+  expect(runtime.instance.mount).toHaveBeenCalledOnce();
+  expect(runtime.installs).toHaveLength(1);
+  expect(runtime.servers).toHaveLength(1);
+});
+
 it("shares pending setup and follows the complete lifecycle", async () => {
   const runtime = runtimeFixture();
   const boot = vi.fn().mockResolvedValue(runtime.instance);
@@ -105,17 +235,21 @@ it("times out readiness and ignores the cancelled server's late ready callback",
   const settings = { autoReady: false };
   const runtime = runtimeFixture(settings);
   const service = serviceFor(async () => runtime.instance, { serverReadyTimeoutMs: 10 });
-  const failed = expect(service.setup("a", files)).rejects.toThrow("did not become ready");
+  const failed = expect(service.setup("a", files)).rejects.toThrow("did not provide a trusted preview URL");
   await flushRuntime();
   const staleReady = runtime.callbacks[0];
+  const originalRun = service.getState().runId;
+  runtime.emitReady("https://local.webcontainer.io.evil.example/");
+  expect(service.getState()).toMatchObject({ phase: "starting", serverUrl: null });
   await vi.advanceTimersByTimeAsync(11);
   await failed;
   expect(runtime.servers[0].process.kill).toHaveBeenCalledOnce();
   expect(runtime.listeners.size).toBe(0);
   settings.autoReady = true;
   await service.restart();
-  staleReady(9999, "http://stale.example");
-  expect(service.getState()).toMatchObject({ phase: "ready", serverUrl: "http://localhost:5173" });
+  staleReady(9999, "https://stale-5173.local.webcontainer.io/");
+  expect(service.getState()).toMatchObject({ phase: "ready", serverUrl: "https://fixture-5173.local.webcontainer.io/" });
+  expect(service.getState().runId).not.toBe(originalRun);
 });
 
 it.each([0, 3])("tracks server exit %i after readiness and can restart", async code => {
@@ -128,6 +262,26 @@ it.each([0, 3])("tracks server exit %i after readiness and can restart", async c
   expect(service.getState()).toMatchObject({ phase: code === 0 ? "stopped" : "failed", serverUrl: null });
   await service.restart();
   expect(service.getState().phase).toBe("ready");
+});
+
+it("does not publish an address if the server exits while startup writes are still draining", async () => {
+  const exit = deferred<number>();
+  const write = deferred<void>();
+  const runtime = runtimeFixture({ autoReady: false, serverExits: [exit.promise] });
+  vi.mocked(runtime.instance.fs.writeFile).mockReturnValueOnce(write.promise);
+  const service = serviceFor(async () => runtime.instance);
+  const failed = expect(service.setup("a", files)).rejects.toThrow("Development server exited with code 3");
+  await flushRuntime();
+  await expect(service.writeFile("src/App.tsx", "fixture", "a")).resolves.toBe("pending");
+  runtime.emitReady();
+  await flushRuntime();
+  expect(runtime.instance.fs.writeFile).toHaveBeenCalled();
+  expect(service.getState()).toMatchObject({ phase: "starting", serverUrl: null });
+  exit.resolve(3);
+  await failed;
+  write.resolve();
+  await flushRuntime();
+  expect(service.getState()).toMatchObject({ phase: "failed", serverUrl: null });
 });
 
 it("retires a cancelled mount and isolates the next project from late completion", async () => {
@@ -156,7 +310,7 @@ it("kills a process that arrives after its spawn was cancelled", async () => {
   const service = serviceFor(vi.fn().mockResolvedValueOnce(first.instance).mockResolvedValue(second.instance));
   const cancelled = expect(service.setup("a", files)).rejects.toThrow("cancelled");
   await flushRuntime();
-  await service.restart();
+  await service.restart("a", files);
   const lateProcess = processFixture();
   spawn.resolve(lateProcess.process);
   await cancelled;

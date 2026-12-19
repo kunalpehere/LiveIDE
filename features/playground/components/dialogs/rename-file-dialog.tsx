@@ -12,6 +12,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import React from "react";
+import { formatFilename, parseFilename } from "../../libs/filename";
 
 
 interface RenameFileDialogProps {
@@ -29,21 +30,24 @@ function RenameFileDialog({
   currentFilename,
   currentExtension,
 }: RenameFileDialogProps) {
-  const [filename, setFilename] = React.useState(currentFilename);
-  const [extension, setExtension] = React.useState(currentExtension);
+  const [filename, setFilename] = React.useState(formatFilename(currentFilename, currentExtension));
+  const [error, setError] = React.useState("");
 
   React.useEffect(() => {
     if (isOpen) {
-      setFilename(currentFilename);
-      setExtension(currentExtension);
+      setFilename(formatFilename(currentFilename, currentExtension));
+      setError("");
     }
   }, [isOpen, currentFilename, currentExtension]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (filename.trim()) {
-      onRename(filename.trim(), extension.trim() || currentExtension);
+    const parsed = parseFilename(filename);
+    if ("error" in parsed) {
+      setError(parsed.error);
+      return;
     }
+    onRename(parsed.filename, parsed.fileExtension);
   };
 
   return (
@@ -51,7 +55,7 @@ function RenameFileDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Rename File</DialogTitle>
-          <DialogDescription>Enter a new name for the file.</DialogDescription>
+          <DialogDescription>Enter the complete new filename, including any extension you want to keep.</DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit}>
           <div className="grid gap-4 py-4">
@@ -62,22 +66,12 @@ function RenameFileDialog({
               <Input
                 id="rename-filename"
                 value={filename}
-                onChange={(e) => setFilename(e.target.value)}
+                onChange={(e) => { setFilename(e.target.value); setError(""); }}
                 className="col-span-2"
                 autoFocus
               />
             </div>
-            <div className="grid grid-cols-3 items-center gap-4">
-              <Label htmlFor="rename-extension" className="text-right">
-                Extension
-              </Label>
-              <Input
-                id="rename-extension"
-                value={extension}
-                onChange={(e) => setExtension(e.target.value)}
-                className="col-span-2"
-              />
-            </div>
+            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>

@@ -98,6 +98,7 @@ it("recovers real sockets through offline edits and server restart with stable p
     expect(presenceFrames.length).toBeGreaterThan(0);
     expect(Y.encodeStateAsUpdate(documents[0])).toEqual(durableBefore);
     expect(sessions[1].awareness.getStates().get(ids[0])?.activeFile).toBe("src/App.tsx");
+    documents[1].getText("content").insert(0, "pending");
     online = false; network.dispatchEvent(new Event("offline")); network.dispatchEvent(new Event("offline"));
     expect(states[1].at(-1)).toBe("offline");
     documents[1].getText("content").insert(0, "offline"); documents[0].getText("content").insert(0, "online");
@@ -106,6 +107,7 @@ it("recovers real sockets through offline edits and server restart with stable p
     catch (error) { throw new Error(`Offline recovery failed: ${JSON.stringify({ states, presence: sessions.map(session => Array.from(session.awareness.getStates().keys())), content: documents.map(doc => doc.getText("content").toString()), sockets: sockets.map(socket => socket.readyState), logs })}`, { cause: error }); }
     const beforeRestart = documents[0].getText("content").toString();
     expect(beforeRestart.match(/offline/g)).toHaveLength(1); expect(beforeRestart.match(/online/g)).toHaveLength(1);
+    expect(beforeRestart.match(/pending/g)).toHaveLength(1);
     expect(sockets.filter(socket => socket.readyState === WebSocket.OPEN)).toHaveLength(2);
     // Returning IDs are awareness "updated" events, not newly "added" IDs.
     // The replacement socket must own them for immediate subsequent cleanup.

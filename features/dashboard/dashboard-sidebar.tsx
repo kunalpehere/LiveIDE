@@ -28,6 +28,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarRail,
+  useSidebar,
 } from "@/components/ui/sidebar";
 
 interface PlaygroundData {
@@ -49,10 +50,11 @@ const technologyIcons: Record<string, LucideIcon> = {
 
 function ProjectLink({ project, pathname }: { project: PlaygroundData; pathname: string }) {
   const Icon = technologyIcons[project.icon] || Code2;
+  const { setOpenMobile } = useSidebar();
   return (
     <SidebarMenuItem>
       <SidebarMenuButton asChild isActive={pathname === `/playground/${project.id}`} tooltip={project.name}>
-        <Link href={`/playground/${project.id}`}>
+        <Link href={`/playground/${project.id}`} onNavigate={() => setOpenMobile(false)}>
           <Icon />
           <span className="truncate">{project.name}</span>
         </Link>
@@ -63,6 +65,7 @@ function ProjectLink({ project, pathname }: { project: PlaygroundData; pathname:
 
 export function DashboardSidebar({ initialPlaygroundData }: { initialPlaygroundData: PlaygroundData[] }) {
   const pathname = usePathname();
+  const { setOpenMobile } = useSidebar();
   const starredProjects = initialPlaygroundData.filter((project) => project.starred);
   const recentProjects = initialPlaygroundData.slice(0, 6);
 
@@ -82,12 +85,12 @@ export function DashboardSidebar({ initialPlaygroundData }: { initialPlaygroundD
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton asChild tooltip="Home">
-                <Link href="/"><Home /><span>Home</span></Link>
+                <Link href="/" onNavigate={() => setOpenMobile(false)}><Home /><span>Home</span></Link>
               </SidebarMenuButton>
             </SidebarMenuItem>
             <SidebarMenuItem>
               <SidebarMenuButton asChild isActive={pathname === "/dashboard"} tooltip="Projects">
-                <Link href="/dashboard"><LayoutGrid /><span>Projects</span></Link>
+                <Link href="/dashboard" onNavigate={() => setOpenMobile(false)}><LayoutGrid /><span>Projects</span></Link>
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>

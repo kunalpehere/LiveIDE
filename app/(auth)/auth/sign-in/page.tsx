@@ -9,7 +9,7 @@ const SignInPage = async ({ searchParams }: { searchParams: Promise<{ returnTo?:
     <>
         <Image src={"/login.svg"} alt="Login-Image" height={300} 
         width={300}
-        className='m-6 object-cover'
+        className="h-auto w-40 max-w-full object-contain sm:w-72"
         />
         <SignInFormClient returnPath={returnPath}/>
     </>

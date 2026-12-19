@@ -15,6 +15,7 @@ export interface User {
     template: string
     createdAt: Date
     updatedAt: Date
+    lastUpdatedAt?: Date
     userId: string
     user: User
     Starmark: { isMarked: boolean }[]

@@ -7,7 +7,7 @@ import type { TokenResponse } from "@/lib/collaboration-protocol";
 
 class FakeProvider extends Observable<string> {
   shouldConnect = false;
-  ws = null;
+  ws: SessionProvider["ws"] = null;
   connect = vi.fn(() => { this.shouldConnect = true; });
   destroy = vi.fn(() => { this.shouldConnect = false; super.destroy(); });
   sync() { this.emit("sync", [true]); }
@@ -100,6 +100,24 @@ describe("collaboration recovery ownership", () => {
     expect(h.onState.mock.lastCall?.[0]).toBe("reconnecting");
     h.session.dispose(); await vi.advanceTimersByTimeAsync(20_000);
     expect(h.getToken).toHaveBeenCalledOnce(); expect(h.providers).toHaveLength(1);
+  });
+
+  it("flushes only on deliberate online disposal and before destroying the original transport", async () => {
+    const h = harness(); h.session.start(); await flush();
+    const retired = { addEventListener: vi.fn(), flushPendingUpdates: vi.fn() };
+    const first = h.providers[0];
+    first.ws = retired as unknown as WebSocket;
+    first.close(1013);
+    await flush();
+    expect(retired.flushPendingUpdates).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(250);
+    const replacement = h.providers[1];
+    const transport = { addEventListener: vi.fn(), flushPendingUpdates: vi.fn() };
+    replacement.ws = transport as unknown as WebSocket;
+    h.session.dispose();
+    expect(transport.flushPendingUpdates).toHaveBeenCalledOnce();
+    expect(transport.flushPendingUpdates.mock.invocationCallOrder[0])
+      .toBeLessThan(replacement.destroy.mock.invocationCallOrder[0]);
   });
 
   it("stops on policy rejection and refuses to move an existing document into a new revision", async () => {

@@ -220,7 +220,7 @@ const createMockDb = () => ({
       }
       return playground;
     },
-    findMany: async ({ where }: any = {}) => {
+    findMany: async ({ where, include }: any = {}) => {
       const requestedUserId = where?.userId || where?.OR?.[0]?.userId;
       const memberUserId = where?.OR?.[1]?.members?.some?.userId;
       const playgrounds = requestedUserId || memberUserId
@@ -230,6 +230,9 @@ const createMockDb = () => ({
       return playgrounds.map(playground => ({
         ...playground,
         user: mockUsers.find(user => user.id === playground.userId),
+        ...(include?.templateFiles && { templateFiles: mockTemplateFiles
+          .filter(file => file.playgroundId === playground.id)
+          .map(file => ({ updatedAt: file.updatedAt })) }),
         Starmark: mockStarMarks.filter(mark =>
           mark.playgroundId === playground.id && (!where?.userId || mark.userId === where.userId)
         ),
@@ -353,9 +356,13 @@ const createMockDb = () => ({
         (where.id && u.id === where.id) || (where.email && u.email === where.email)
       ) || null;
     },
+    findFirst: async ({ where }: { where: { email: { equals: string; mode: "insensitive" } } }) => {
+      const email = where.email.equals.toLowerCase();
+      return mockUsers.find(user => user.email.toLowerCase() === email) || null;
+    },
     create: async ({ data }: any) => {
       const user = {
-        id: `mock-user-${Date.now()}`,
+        id: `mock-user-${crypto.randomUUID()}`,
         name: data.name || null,
         email: data.email,
         image: data.image || null,
@@ -368,13 +375,22 @@ const createMockDb = () => ({
     },
   },
   account: {
-    findUnique: async ({ where }: any) => mockAccounts.find(account =>
-      account.provider === where.provider_providerAccountId?.provider &&
-      account.providerAccountId === where.provider_providerAccountId?.providerAccountId
-    ) || null,
+    findUnique: async ({ where, include }: {
+      where: { provider_providerAccountId: { provider: string; providerAccountId: string } };
+      include?: { user: boolean };
+    }) => {
+      const identity = where.provider_providerAccountId;
+      const account = mockAccounts.find(entry =>
+        entry.provider === identity.provider && entry.providerAccountId === identity.providerAccountId
+      );
+      if (!account) return null;
+      return include?.user
+        ? { ...account, user: mockUsers.find(user => user.id === account.userId) }
+        : account;
+    },
     findFirst: async ({ where }: any) => mockAccounts.find(account => account.userId === where.userId) || null,
     create: async ({ data }: any) => {
-      const account = { ...data, id: `mock-account-${Date.now()}` } as Account;
+      const account = { ...data, id: `mock-account-${crypto.randomUUID()}` } as Account;
       mockAccounts.push(account);
       return account;
     },

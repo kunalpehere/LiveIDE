@@ -1,4 +1,4 @@
-import { useEffect, useRef, useCallback, useState } from "react";
+import { useContext, useEffect, useRef, useCallback, useState } from "react";
 import type { editor } from "monaco-editor";
 import * as Y from "yjs";
 import { MonacoBinding } from "y-monaco";
@@ -6,6 +6,7 @@ import { PROTOCOL_VERSION, parseTokenResponse, errorResponseSchema, Collaboratio
 import { CollaborationSession, type CollaborationStatus } from "@/lib/collaboration-session";
 import { createPresenceEditor } from "@/features/playground/lib/presence-editor";
 import { useFileExplorer } from "./useFileExplorer";
+import { WorkspacePermissionContext } from "./useWorkspacePermission";
 
 type OpenSession = {
   session: CollaborationSession;
@@ -33,6 +34,7 @@ export function useCollaborativeEditor({ enabled, playgroundId, filePath, editor
   enabled: boolean; playgroundId?: string; filePath?: string;
   editorInstance: editor.IStandaloneCodeEditor | null;
 }) {
+  const { epoch, isCurrent, onAuthorizationRejected } = useContext(WorkspacePermissionContext);
   const [status, setStatus] = useState<CollaborationStatus | "disabled">(enabled ? "connecting" : "disabled");
   const [participantCount, setParticipantCount] = useState(1);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -55,7 +57,7 @@ export function useCollaborativeEditor({ enabled, playgroundId, filePath, editor
       entries.forEach(entry => entry.dispose());
       entries.clear();
     };
-  }, [enabled, playgroundId, editorInstance]);
+  }, [enabled, playgroundId, editorInstance, epoch]);
 
   useEffect(() => {
     if (!enabled || !playgroundId || !filePath || !editorInstance) {
@@ -68,12 +70,12 @@ export function useCollaborativeEditor({ enabled, playgroundId, filePath, editor
       const model = mountedEditor.getModel();
       if (!model) return;
       const document = new Y.Doc();
-      const presenceEditor = createPresenceEditor(mountedEditor);
       let disposed = false;
       let binding: MonacoBinding | undefined;
       let modelListener: { dispose: () => void } | undefined;
       const session = new CollaborationSession({
         document, WebSocket, isOnline: () => navigator.onLine, networkEvents: window,
+        onAuthorizationRejected,
         onState: (state, message) => {
           if (disposed) return;
           currentEntry.status = state; currentEntry.error = message;
@@ -98,8 +100,15 @@ export function useCollaborativeEditor({ enabled, playgroundId, filePath, editor
           return result.data;
         },
         onSynced: () => {
-          if (disposed || binding || model.isDisposed()) return;
+          if (disposed || binding || model.isDisposed() || isCurrent?.(epoch) === false) return;
           const sharedText = document.getText("content");
+          const draft = useFileExplorer.getState().openFiles.find(file => file.id === filePath);
+          if (epoch > 0 && draft?.hasUnsavedChanges && draft.content !== sharedText.toString()) {
+            const detail = "This local draft was kept after your access changed. It is not shared.";
+            currentEntry.error = detail;
+            if (activePath.current === filePath) setErrorMessage(detail);
+            return;
+          }
           // The server hydrates every room. Empty text may be a real deletion.
           binding = new MonacoBinding(sharedText, model, new Set([presenceEditor.editor]), session.awareness);
           const updateDraft = () => {
@@ -116,6 +125,7 @@ export function useCollaborativeEditor({ enabled, playgroundId, filePath, editor
           }
         },
       });
+      const presenceEditor = createPresenceEditor(mountedEditor, { model, awareness: session.awareness });
       const updateParticipants = () => {
         if (!disposed && activePath.current === filePath) setParticipantCount(session.awareness.getStates().size || 1);
       };
@@ -126,7 +136,7 @@ export function useCollaborativeEditor({ enabled, playgroundId, filePath, editor
           disposed = true;
           modelListener?.dispose(); binding?.destroy(); presenceEditor.dispose();
           session.awareness.off("change", updateParticipants);
-          session.dispose(); document.destroy();
+          session.dispose(isCurrent?.(epoch) ?? true); document.destroy();
         },
       };
       entry = currentEntry;
@@ -139,7 +149,7 @@ export function useCollaborativeEditor({ enabled, playgroundId, filePath, editor
     }
     setStatus(entry.status); setErrorMessage(entry.error);
     setParticipantCount(entry.session.awareness.getStates().size || 1);
-  }, [editorInstance, enabled, filePath, playgroundId]);
+  }, [editorInstance, enabled, filePath, playgroundId, epoch, isCurrent, onAuthorizationRejected]);
 
   return { status, participantCount, errorMessage, retry, getDiagnostics };
 }

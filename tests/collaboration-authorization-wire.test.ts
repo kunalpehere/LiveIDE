@@ -95,7 +95,10 @@ it("enforces viewer read-only, live revocation, expiry, restored revisions, and 
     }
     expect(editor.doc.getText("content").toString()).toBe("allowedbaseline");
     const revoked = new Promise<number>(resolve => editor.provider.on("connection-close", (event: CloseEvent) => resolve(event.code)));
-    role = null; editor.doc.getText("content").insert(0, "revoked"); expect(await revoked).toBe(1008);
+    role = null;
+    editor.doc.getText("content").insert(0, "revoked");
+    editor.doc.getText("content").insert(0, "batch");
+    expect(await revoked).toBe(1008);
     expect(viewer.doc.getText("content").toString()).toBe("allowedbaseline");
     role = "EDITOR";
     const expired = await raw(await token("EDITOR", "editor", revision, 2)); expect((await once(expired, "close"))[0]).toBe(4001);

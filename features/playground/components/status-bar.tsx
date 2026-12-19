@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Circle, GitBranch, LockKeyhole, Radio, Users } from "lucide-react";
+import { AlertTriangle, Circle, GitBranch, Radio } from "lucide-react";
 import type { RuntimePhase } from "@/features/webcontainers/service/webContainerService";
 
 interface StatusBarProps {
@@ -8,7 +8,6 @@ interface StatusBarProps {
   hasUnsavedChanges: boolean;
   activeFile?: string;
   language?: string;
-  accessRole?: string;
   collaborationEnabled?: boolean;
   runtimePhase?: RuntimePhase;
 }
@@ -18,13 +17,12 @@ export function StatusBar({
   hasUnsavedChanges,
   activeFile,
   language = "plaintext",
-  accessRole = "VIEWER",
   collaborationEnabled = false,
   runtimePhase = "idle",
 }: StatusBarProps) {
   return (
-    <div className="flex h-6 shrink-0 items-center justify-between border-t bg-muted/40 px-2 font-mono text-[10px] text-muted-foreground">
-      <div className="flex min-w-0 items-center gap-3">
+    <div className="flex min-h-6 shrink-0 flex-wrap items-center justify-between gap-x-2 border-t bg-muted/40 px-2 font-mono text-[10px] text-muted-foreground">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 sm:gap-x-3">
         <span className="inline-flex items-center gap-1">
           <GitBranch className="size-3" /> main
         </span>
@@ -45,10 +43,6 @@ export function StatusBar({
       </div>
 
       <div className="flex min-w-0 items-center gap-3">
-        <span className="hidden items-center gap-1 md:inline-flex">
-          {accessRole === "OWNER" ? <Users className="size-3" /> : <LockKeyhole className="size-3" />}
-          {accessRole.toLowerCase()}
-        </span>
         {activeFile && <span className="hidden max-w-36 truncate sm:inline">{activeFile}</span>}
         <span>{language.toUpperCase()}</span>
         <span className="hidden sm:inline">UTF-8</span>

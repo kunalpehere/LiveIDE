@@ -43,6 +43,7 @@ yarn-error.log*
 
 # local environment and credential files
 .env*
+!/.env.example
 
 # vercel
 .vercel
@@ -53,9 +54,41 @@ next-env.d.ts
 collaboration-playwright-report/
 collaboration-test-results/
 
-.vercel
-.env*
 *.key
 *.p12
 *.pfx
 /.aws/
+
+# Local maintenance and publication review files
+/AGENTS.md
+/CLAUDE.md
+/GEMINI.md
+/.agents/
+/.claude/
+/.codex/
+/.cursor/
+/.gemini/
+/.github/copilot-instructions.md
+/.github/instructions/
+/PHASE_*.md
+/docs/Phase */
+/docs/0[0-8]-*.md
+/scripts/start-local-collaboration.ps1
+/scripts/verify-local-collaboration.mjs
+/scripts/local-collaboration-tls.mjs
+
+# Legacy media retained locally after index cleanup
+/docs/images/liveide-editor-running.png
+/docs/images/liveide-landing.png
+/docs/images/liveide-projects.png
+/docs/images/liveide-showcase.gif
+/public/angular
+/public/image.png
+/public/liveide-thumbnail.svg
+/public/add-new.svg
+/public/angular.svg
+/public/empty-state.svg
+/public/github.svg
+/public/hero.svg
+/public/nestjs-icon.svg
+/public/remixrun-icon.svg

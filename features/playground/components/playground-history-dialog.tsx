@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConfirmationDialog } from "./dialogs/confirmation-dialog";
+import { runWorkspaceMutation, useFileExplorer } from "../hooks/useFileExplorer";
 import {
   createPlaygroundSnapshot,
   deletePlaygroundSnapshot,
@@ -68,11 +69,19 @@ export function PlaygroundHistoryDialog({ playgroundId, hasUnsavedChanges }: { p
   }
   async function restore() {
     if (!restoreTarget) return;
-    if (hasUnsavedChanges) return toast.error("Save all changes before restoring a snapshot");
-    const result = await restorePlaygroundSnapshot(playgroundId, restoreTarget.id, history?.currentVersion);
-    if (!result.success) return toast.error(result.message);
-    toast.success(`Restored ${restoreTarget.name}`);
-    window.location.reload();
+    const hasDrafts = () => useFileExplorer.getState().openFiles.some(file => file.hasUnsavedChanges);
+    await runWorkspaceMutation(async isCurrent => {
+      if (hasDrafts()) return toast.error("Save all changes before restoring a snapshot");
+      const result = await restorePlaygroundSnapshot(playgroundId, restoreTarget.id, history?.currentVersion);
+      if (!isCurrent()) return;
+      if (!result.success) return toast.error(result.message);
+      toast.success(`Restored ${restoreTarget.name}`);
+      if (hasDrafts()) {
+        toast.info("A newer draft is still open. Copy its contents before reloading the restored workspace.");
+        return;
+      }
+      window.location.reload();
+    }, playgroundId);
   }
   async function remove(snapshot: Snapshot) {
     const result = await deletePlaygroundSnapshot(playgroundId, snapshot.id);

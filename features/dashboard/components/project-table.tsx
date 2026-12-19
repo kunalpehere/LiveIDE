@@ -1,6 +1,6 @@
 "use client";
 
-import { formatDistanceToNow } from "date-fns";
+import { formatDistance } from "date-fns";
 import type { Project } from "../types";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -41,14 +41,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   MoreHorizontal,
   Edit3,
   Trash2,
   ExternalLink,
   Copy,
-  Download,
+  Link2,
   Eye,
   Search,
   Clock3,
@@ -59,6 +59,7 @@ import type { ActionResult } from "@/lib/errors";
 
 interface ProjectTableProps {
   projects: Project[];
+  referenceTime: number;
   onUpdateProject?: (
     id: string,
     data: { title: string; description: string }
@@ -74,6 +75,7 @@ interface EditProjectData {
 
 export default function ProjectTable({
   projects,
+  referenceTime,
   onUpdateProject,
   onDeleteProject,
   onDuplicateProject,
@@ -88,6 +90,7 @@ export default function ProjectTable({
   const [isLoading, setIsLoading] = useState(false);
   const [query, setQuery] = useState("");
   const [template, setTemplate] = useState("ALL");
+  const editTrigger = useRef<HTMLElement | null>(null);
 
   const templates = useMemo(
     () => Array.from(new Set(projects.map((project) => project.template))).sort(),
@@ -106,6 +109,7 @@ export default function ProjectTable({
   }, [projects, query, template]);
 
   const handleEditClick = (project: Project) => {
+    editTrigger.current = document.getElementById(`project-actions-${project.id}`);
     setSelectedProject(project);
     setEditData({
       title: project.title,
@@ -172,16 +176,20 @@ export default function ProjectTable({
     }
   };
 
-  const copyProjectUrl = (projectId: string) => {
-    const url = `${window.location.origin}/playground/${projectId}`;
-    navigator.clipboard.writeText(url);
-    toast.success("Project URL copied to clipboard");
+  const copyProjectUrl = async (projectId: string) => {
+    const url = `${window.location.origin}/playground/${encodeURIComponent(projectId)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success("Project URL copied to clipboard");
+    } catch {
+      toast.error("Could not copy the project URL", { description: "Open the project and copy the address from your browser." });
+    }
   };
 
   return (
     <>
       <section className="overflow-hidden rounded-xl border bg-card">
-        <div className="flex flex-col gap-3 border-b p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 border-b p-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="relative w-full sm:max-w-sm">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -192,13 +200,14 @@ export default function ProjectTable({
               className="pl-9 shadow-none"
             />
           </div>
-          <div className="flex gap-1 overflow-x-auto" aria-label="Filter projects by template">
+          <div className="flex flex-wrap gap-1" role="group" aria-label="Filter projects by template">
             {["ALL", ...templates].map((item) => (
               <Button
                 key={item}
                 type="button"
                 size="sm"
                 variant={template === item ? "secondary" : "ghost"}
+                aria-pressed={template === item}
                 onClick={() => setTemplate(item)}
                 className="h-8 text-xs"
               >
@@ -207,14 +216,14 @@ export default function ProjectTable({
             ))}
           </div>
         </div>
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto focus-visible:outline-primary [&>[data-slot=table-container]]:min-w-[640px]" role="region" aria-label="Projects table" tabIndex={0}>
         <Table>
           <TableHeader>
             <TableRow>
               <TableHead>Project</TableHead>
               <TableHead>Template</TableHead>
               <TableHead>Owner</TableHead>
-              <TableHead>Last updated</TableHead>
+              <TableHead title="Latest saved project or file change">Last updated</TableHead>
               <TableHead className="w-[50px]">Actions</TableHead>
             </TableRow>
           </TableHeader>
@@ -222,10 +231,10 @@ export default function ProjectTable({
             {visibleProjects.map((project) => (
               <TableRow key={project.id} className="group">
                 <TableCell className="font-medium">
-                  <div className="flex min-w-[220px] flex-col py-1">
+                  <div className="flex w-52 flex-col py-1 lg:w-60">
                     <Link
                       href={`/playground/${project.id}`}
-                      className="w-fit font-medium transition-colors hover:text-primary"
+                      className="w-fit max-w-full truncate font-medium transition-colors hover:text-primary"
                     >
                       {project.title}
                     </Link>
@@ -243,7 +252,7 @@ export default function ProjectTable({
                   </Badge>
                 </TableCell>
                 <TableCell>
-                  <div className="flex min-w-[150px] items-center gap-2">
+                  <div className="flex w-36 items-center gap-2">
                     <span className="grid size-7 place-items-center rounded-full bg-muted text-[10px] font-semibold text-muted-foreground">
                       {(project.user.name || project.user.email).slice(0, 2).toUpperCase()}
                     </span>
@@ -253,13 +262,16 @@ export default function ProjectTable({
                 <TableCell className="min-w-[150px] text-sm text-muted-foreground">
                   <span className="inline-flex items-center gap-1.5">
                     <Clock3 className="size-3.5" />
-                    {formatDistanceToNow(new Date(project.updatedAt), { addSuffix: true })}
+                    <time dateTime={new Date(project.lastUpdatedAt ?? project.updatedAt).toISOString()}
+                      title={new Date(project.lastUpdatedAt ?? project.updatedAt).toISOString()}>
+                      {formatDistance(new Date(project.lastUpdatedAt ?? project.updatedAt), referenceTime, { addSuffix: true })}
+                    </time>
                   </span>
                 </TableCell>
                 <TableCell>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon" className="h-8 w-8">
+                      <Button id={`project-actions-${project.id}`} variant="ghost" size="icon" className="h-8 w-8">
                         <MoreHorizontal className="h-4 w-4" />
                         <span className="sr-only">Open menu</span>
                       </Button>
@@ -304,9 +316,9 @@ export default function ProjectTable({
                         Duplicate
                       </DropdownMenuItem>
                       <DropdownMenuItem
-                        onClick={() => copyProjectUrl(project.id)}
+                        onSelect={() => { void copyProjectUrl(project.id); }}
                       >
-                        <Download className="h-4 w-4 mr-2" />
+                        <Link2 className="h-4 w-4 mr-2" />
                         Copy URL
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
@@ -336,7 +348,14 @@ export default function ProjectTable({
 
       {/* Edit Project Dialog */}
       <Dialog open={editDialogOpen} onOpenChange={setEditDialogOpen}>
-        <DialogContent className="sm:max-w-[425px]">
+        <DialogContent
+          className="max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain sm:max-w-[425px]"
+          onCloseAutoFocus={(event) => {
+            if (!editTrigger.current?.isConnected) return;
+            event.preventDefault();
+            editTrigger.current.focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>Edit Project</DialogTitle>
             <DialogDescription>

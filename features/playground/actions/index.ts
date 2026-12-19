@@ -64,7 +64,7 @@ export const createPlayground = async (input: unknown) => {
 export const getAllPlaygroundForUser = async () => {
   const user = await requireCurrentUser();
 
-  return db.playground.findMany({
+  const projects = await db.playground.findMany({
     where: {
       OR: [
         { userId: user.id },
@@ -73,6 +73,7 @@ export const getAllPlaygroundForUser = async () => {
     },
     include: {
       user: true,
+      templateFiles: { select: { updatedAt: true } },
       Starmark: {
         where: { userId: user.id },
         select: { isMarked: true },
@@ -80,6 +81,10 @@ export const getAllPlaygroundForUser = async () => {
     },
     orderBy: { updatedAt: "desc" },
   });
+  return projects.map(({ templateFiles, ...project }) => ({
+    ...project,
+    lastUpdatedAt: templateFiles.reduce((latest, file) => file.updatedAt > latest ? file.updatedAt : latest, project.updatedAt),
+  })).sort((left, right) => right.lastUpdatedAt.getTime() - left.lastUpdatedAt.getTime());
 };
 
 export const getPlaygroundById = async (playgroundId: string) => {
@@ -123,15 +128,19 @@ export const SaveUpdatedCode = async (
         throw new AppError("SAVE_CONFLICT", "This playground was updated in another session. Reload before saving.", 409);
       }
     } else {
-      return db.templateFile.findUniqueOrThrow({ where: { playgroundId: id } });
+      const saved = await db.templateFile.findUniqueOrThrow({ where: { playgroundId: id } });
+      revalidatePath("/dashboard", "layout");
+      return saved;
     }
   }
 
-  return db.templateFile.upsert({
+  const saved = await db.templateFile.upsert({
     where: { playgroundId: id },
     update: { content, version: { increment: 1 } },
     create: { playgroundId: id, content, version: 1 },
   });
+  revalidatePath("/dashboard", "layout");
+  return saved;
  });
 };
 

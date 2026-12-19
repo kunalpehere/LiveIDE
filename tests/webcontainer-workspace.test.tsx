@@ -11,6 +11,7 @@ vi.mock("@/features/webcontainers/service/webContainerService", async importOrig
   return { ...actual, default: new actual.WebContainerSessionService(mocks.boot) };
 });
 vi.mock("@/features/webcontainers/components/terminal", () => ({ default: () => <div>Test terminal</div> }));
+vi.mock("@/features/webcontainers/components/terminal-panel.module.css", () => ({ default: {} }));
 import service from "@/features/webcontainers/service/webContainerService";
 import { useWebContainer } from "@/features/webcontainers/hooks/useWebContainer";
 import WebContainerPreview from "@/features/webcontainers/components/webcontainer-preview";
@@ -32,13 +33,28 @@ it("does not boot a viewer runtime and rejects viewer terminal, restart and writ
   const runtime = runtimeFixture(); mocks.boot.mockResolvedValue(runtime.instance);
   const hook = renderHook(() => useWebContainer({ projectId: "a", templateData: template, canEdit: false }));
   await flushRuntime(); expect(mocks.boot).not.toHaveBeenCalled(); expect(hook.result.current.instance).toBeNull();
-  await expect(hook.result.current.spawnProcess("sh")).rejects.toThrow("Viewers");
+  expect(() => hook.result.current.terminalSessions.create()).toThrow("Runtime is not ready");
+  await expect(hook.result.current.terminalSessions.send("unknown", "ls")).rejects.toThrow("Runtime is not ready");
   await expect(hook.result.current.restart()).rejects.toThrow("Viewers");
   await expect(hook.result.current.writeFileSync("App.tsx", "write")).rejects.toThrow("Viewers");
   render(<WebContainerPreview {...hook.result.current} canEdit={false} onRetry={vi.fn()} onStop={vi.fn()} />);
   expect(screen.getByRole("button", { name: "Stop runtime" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Restart runtime" })).toBeDisabled();
   expect(screen.queryByText("Test terminal")).not.toBeInTheDocument();
+});
+
+it("restores an upgraded user's Run control without executing project commands until requested", async () => {
+  const runtime = runtimeFixture(); mocks.boot.mockResolvedValue(runtime.instance);
+  const hook = renderHook(({ canEdit }) => useWebContainer({ projectId: "a", templateData: template, canEdit, autoStart: false }),
+    { initialProps: { canEdit: false } });
+  hook.rerender({ canEdit: true });
+  await flushRuntime();
+  expect(runtime.instance.spawn).not.toHaveBeenCalled();
+  let starting: Promise<void>;
+  act(() => { starting = hook.result.current.restart(); });
+  await flushRuntime();
+  expect(runtime.instance.spawn).toHaveBeenCalled();
+  await act(async () => { await starting!; });
 });
 
 it("keeps the hook's lease and setup stable through Strict Mode and preview/terminal changes", async () => {
@@ -97,14 +113,62 @@ it("cancels the previous project immediately and ignores its old hook callbacks"
   await waitFor(() => expect(result.current.phase).toBe("ready"));
   const oldRestart = result.current.restart;
   const oldStop = result.current.stop;
+  const oldTerminals = result.current.terminalSessions;
+  const oldTerminal = oldTerminals.create();
+  await flushRuntime();
   rerender({ projectId: "b", templateData: null });
   await act(flushRuntime);
   expect(first.instance.teardown).toHaveBeenCalledOnce();
   rerender({ projectId: "b", templateData: template });
   await waitFor(() => expect(result.current.phase).toBe("ready"));
   await act(async () => { await oldRestart(); oldStop(); });
+  expect(first.commands[0].process.kill).toHaveBeenCalledOnce();
+  expect(oldTerminals.getSnapshot().sessions).toEqual([]);
+  expect(() => oldTerminals.create()).toThrow("Runtime is not ready");
+  await expect(oldTerminals.send(oldTerminal, "ls")).rejects.toThrow("Runtime is not ready");
   expect(service.getState()).toMatchObject({ projectId: "b", phase: "ready", instance: second.instance });
   expect(second.instance.mount).toHaveBeenCalledOnce();
+});
+
+it("isolates shell lifetime from preview and installs, and retires shells on a new runtime run or observed downgrade", async () => {
+  const runtime = runtimeFixture();
+  mocks.boot.mockResolvedValue(runtime.instance);
+  const { result, rerender } = renderHook(({ canEdit }) => useWebContainer({ projectId: "a", templateData: template, canEdit }), {
+    initialProps: { canEdit: true },
+  });
+  await waitFor(() => expect(result.current.phase).toBe("ready"));
+  const owner = result.current.terminalSessions;
+  const first = owner.create();
+  const second = owner.create();
+  await flushRuntime();
+  expect(mocks.boot).toHaveBeenCalledOnce();
+  expect(runtime.instance.mount).toHaveBeenCalledOnce();
+  expect(runtime.installs).toHaveLength(1);
+  expect(runtime.commands).toHaveLength(2);
+  owner.close(first);
+  expect(runtime.commands[0].process.kill).toHaveBeenCalledOnce();
+  expect(runtime.commands[1].process.kill).not.toHaveBeenCalled();
+  expect(runtime.servers[0].process.kill).not.toHaveBeenCalled();
+  expect(result.current.phase).toBe("ready");
+
+  await act(async () => { await result.current.restart(); });
+  expect(owner.getSnapshot().sessions.filter(session => session.kind === "shell")).toMatchObject([{ id: second, status: "stopped" }]);
+  expect(runtime.commands[1].process.kill).toHaveBeenCalledOnce();
+  await expect(owner.send(second, "ls")).rejects.toThrow("not running");
+  const next = owner.create();
+  await flushRuntime();
+  expect(runtime.commands).toHaveLength(3);
+  expect(mocks.boot).toHaveBeenCalledOnce();
+  const oldRestart = result.current.restart;
+
+  rerender({ canEdit: false });
+  await expect(oldRestart()).rejects.toThrow("Runtime access has changed");
+  expect(result.current.serverUrl).toBeNull();
+  expect(runtime.commands[2].process.kill).toHaveBeenCalledOnce();
+  expect(owner.getSnapshot().sessions).toEqual([]);
+  expect(() => owner.create()).toThrow("Runtime is not ready");
+  expect(() => result.current.terminalSessions.create()).toThrow("Runtime is not ready");
+  await expect(owner.send(next, "ls")).rejects.toThrow("Runtime is not ready");
 });
 
 it("does not let a save started before Stop automatically restart execution afterwards", async () => {

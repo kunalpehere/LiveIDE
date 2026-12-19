@@ -15,8 +15,13 @@ describe("authentication routing", () => {
     expect(getAuthRedirect("/playground/project", false)).toBe("/auth/sign-in");
   });
 
+  it("allows the landing page with or without a session", () => {
+    expect(getAuthRedirect("/", false)).toBeNull();
+    expect(getAuthRedirect("/", true)).toBeNull();
+    expect(getAuthRedirect("/dashboard", true)).toBeNull();
+  });
+
   it("allows the authentication route anonymously", () => {
-    expect(getAuthRedirect("/", false)).toBe("/auth/sign-in");
     expect(getAuthRedirect("/auth/sign-in", false)).toBeNull();
   });
 
@@ -26,6 +31,11 @@ describe("authentication routing", () => {
 
   it("does not intercept Auth.js endpoints", () => {
     expect(getAuthRedirect("/api/auth/session", false)).toBeNull();
+  });
+
+  it("keeps the existing proxy and handler protection for collaboration APIs", () => {
+    expect(getAuthRedirect("/api/collaboration/token", false)).toBe("/auth/sign-in");
+    expect(getAuthRedirect("/api/collaboration/snapshot", false)).toBeNull();
   });
   it("lets GitHub handlers enforce API authentication while protecting the settings page", () => {
     expect(getAuthRedirect("/api/github/connect", false)).toBeNull();

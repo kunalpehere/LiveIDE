@@ -18,11 +18,9 @@ export function projectFiles(tree: FileSystemTree, prefix = ""): Map<string, str
   return result;
 }
 
-// Exact comparison avoids hash collisions. Local dependencies and lifecycle
-// scripts can consume source files: conservatively include all files for those.
-export function dependencySignature(files: Map<string, string>): string {
+export function hasSourceSensitiveDependencies(files: ReadonlyMap<string, string>): boolean {
   const manifests = [...files].filter(([path]) => /(^|\/)package\.json$/.test(path));
-  const sourceSensitive = manifests.some(([, content]) => {
+  return manifests.some(([, content]) => {
     try {
       const manifest = JSON.parse(content);
       return ["preinstall", "install", "postinstall", "prepare"].some(key => manifest.scripts?.[key]) ||
@@ -30,6 +28,12 @@ export function dependencySignature(files: Map<string, string>): string {
           deps && Object.values(deps).some(value => typeof value === "string" && /^(file:|link:|\.\.?\/)/.test(value)));
     } catch { return true; }
   });
+}
+
+// Exact comparison avoids hash collisions. Local dependencies and lifecycle
+// scripts can consume source files: conservatively include all files for those.
+export function dependencySignature(files: Map<string, string>): string {
+  const sourceSensitive = hasSourceSensitiveDependencies(files);
   return JSON.stringify([...files].filter(([path]) => sourceSensitive || isDependencyInput(path))
     .sort(([a], [b]) => a.localeCompare(b)));
 }

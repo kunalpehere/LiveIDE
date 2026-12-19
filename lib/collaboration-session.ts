@@ -36,6 +36,7 @@ export class CollaborationSession {
     getToken: (signal: AbortSignal) => Promise<SessionData>;
     onState: (state: CollaborationStatus, message: string | null) => void;
     onSynced: () => void;
+    onAuthorizationRejected?: () => void;
     WebSocket: typeof WebSocket;
     isOnline?: () => boolean;
     networkEvents?: Pick<EventTarget, "addEventListener" | "removeEventListener">;
@@ -156,7 +157,10 @@ export class CollaborationSession {
         provider.shouldConnect = false;
         queueMicrotask(() => {
           if (!current()) return;
-          if ([1002, 1008, 1009, 4003, 4009].includes(event.code)) this.fail("Collaboration access changed or this session was rejected. Reload the project or check your access.");
+          if ([1002, 1008, 1009, 4003, 4009].includes(event.code)) {
+            this.fail("Collaboration access changed or this session was rejected.");
+            if (event.code === 4003 || event.code === 1008) this.options.onAuthorizationRejected?.();
+          }
           else this.recover();
         });
       };
@@ -172,17 +176,31 @@ export class CollaborationSession {
       provider.connect();
     } catch (error) {
       if (!current()) return;
-      if (error instanceof CollaborationProtocolError && error.code !== "UNAVAILABLE") this.fail(error.message);
+      if (error instanceof CollaborationProtocolError && error.code !== "UNAVAILABLE") {
+        this.fail(error.message);
+        if (error.code === "FORBIDDEN" || error.code === "UNAUTHORIZED") this.options.onAuthorizationRejected?.();
+      }
       else this.recover();
     }
   }
 
-  dispose() {
+  dispose(flush = true) {
     if (this.disposed) return;
     this.disposed = true;
     this.options.networkEvents?.removeEventListener("offline", this.offline);
     this.options.networkEvents?.removeEventListener("online", this.online);
-    this.cancelAttempt();
-    this.awareness.destroy();
+    try {
+      if (flush && !this.failed && this.isOnline()) {
+        // A permanent disposal may destroy the document. Send its pending
+        // edits on the original socket before closing it while it is open.
+        const socket = this.provider?.ws as (WebSocket & { flushPendingUpdates?: () => void }) | null | undefined;
+        socket?.flushPendingUpdates?.();
+      }
+    } catch {
+      // A failing transport must still be disposed.
+    } finally {
+      this.cancelAttempt();
+      this.awareness.destroy();
+    }
   }
 }

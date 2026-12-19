@@ -15,9 +15,9 @@ const DashboardMainPage = async () => {
   const starredCount = projects.filter((project) => project.Starmark[0]?.isMarked).length;
 
   return (
-    <div className="min-h-screen bg-background">
-      <div className="mx-auto max-w-7xl px-6 py-10 lg:px-10 lg:py-12">
-        <header className="flex flex-col gap-6 border-b pb-8 sm:flex-row sm:items-end sm:justify-between">
+    <div className="bg-background">
+      <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-10 lg:py-12">
+        <header className="flex flex-col gap-4 border-b pb-6 lg:flex-row lg:items-end lg:justify-between lg:gap-6 lg:pb-8">
           <div>
             <p className="font-mono text-xs font-medium uppercase tracking-[0.16em] text-primary">Workspace</p>
             <h1 className="mt-2 text-3xl font-semibold tracking-tight">Projects</h1>
@@ -56,6 +56,7 @@ const DashboardMainPage = async () => {
         ) : (
           <ProjectTable
             projects={projects}
+            referenceTime={Date.now()}
             onDeleteProject={deleteProjectById}
             onUpdateProject={editProjectById}
             onDuplicateProject={duplicateProjectById}

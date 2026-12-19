@@ -6,6 +6,7 @@ export function getAuthRedirect(pathname: string, isLoggedIn: boolean) {
   if (pathname.startsWith(apiAuthPrefix)) return null;
   // These handlers enforce authentication and return JSON/fixed callback redirects.
   if (pathname.startsWith("/api/github/")) return null;
+  if (/^\/api\/playground\/[^/]+\/permission$/.test(pathname)) return null;
   if (authRoutes.includes(pathname)) return isLoggedIn ? DEFAULT_LOGIN_REDIRECT : null;
   if (!isLoggedIn && !publicRoutes.includes(pathname)) return "/auth/sign-in";
   return null;

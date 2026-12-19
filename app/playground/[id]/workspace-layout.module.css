@@ -1,0 +1,22 @@
+/* The panel library sets flex sizes inline. Override only for single-panel layouts. */
+.panels[data-preview-visible="false"] .editor {
+  flex: 1 1 0 !important;
+}
+
+@media (width >= 1200px) {
+  .panels[data-preview-visible="false"] :is(.preview, .handle) {
+    display: none;
+  }
+}
+
+@media (width < 1200px) {
+  .panels :is(.editor, .preview) {
+    flex: 1 1 0 !important;
+  }
+
+  .panels .handle,
+  .panels[data-compact-panel="editor"] .preview,
+  .panels[data-compact-panel="preview"] .editor {
+    display: none;
+  }
+}

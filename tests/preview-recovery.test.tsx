@@ -12,6 +12,12 @@ it("shows navigation readiness and reloads only the iframe", () => {
   const link = screen.getByRole("link", {name:"Open preview in new tab"}); expect(link).toHaveAttribute("href","https://preview.example"); expect(link).toHaveAttribute("rel","noopener noreferrer");
   fireEvent.click(screen.getByRole("button",{name:"Reload preview"})); expect(screen.getByTitle("WebContainer Preview")).not.toBe(frame);
   expect(restart).not.toHaveBeenCalled(); expect(screen.getByText("Loading preview…")).toBeVisible();
+  const second = screen.getByTitle("WebContainer Preview");
+  fireEvent.click(screen.getByRole("button",{name:"Reload preview"}));
+  fireEvent.load(second); fireEvent.error(frame);
+  expect(screen.getByText("Loading preview…")).toBeVisible();
+  fireEvent.load(screen.getByTitle("WebContainer Preview"));
+  expect(screen.getByText("Preview frame loaded")).toBeVisible();
 });
 it("provides recovery after timeout and resets the timeout for a new navigation", () => {
   vi.useFakeTimers(); const restart=vi.fn(); render(<PreviewFrame url="https://preview.example" onRestart={restart}/>);

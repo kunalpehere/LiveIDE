@@ -33,8 +33,10 @@ const instanceId = process.env.COLLABORATION_INSTANCE_ID || randomUUID();
 const redisOrigin = Symbol("redis");
 let redisBridge = null;
 const initializingRooms = new Map();
+const hydratedRooms = new Set();
 const roomMetadata = new Map();
 const persistTimers = new Map();
+const persistInFlight = new Map();
 const diagnosticsEnabled = process.env.NODE_ENV !== "production";
 const processing = new TimingWindow();
 const authorization = new TimingWindow();
@@ -94,6 +96,7 @@ const websocketServer = new WebSocketServer({ noServer: true, maxPayload: 1024 *
 server.on("upgrade", async (request, socket, head) => {
   const requestId = randomUUID();
   try {
+    if (shuttingDown) throw new CollaborationProtocolError("UNAVAILABLE");
     const protocols = String(request.headers["sec-websocket-protocol"] || "").split(",").map(value => value.trim());
     if (!protocols.includes(WEBSOCKET_PROTOCOL)) throw new CollaborationProtocolError("VERSION_MISMATCH");
     const url = new URL(request.url || "/", `http://${request.headers.host || "localhost"}`);
@@ -107,11 +110,14 @@ server.on("upgrade", async (request, socket, head) => {
     await access.check();
     roomMetadata.set(room, { protocolVersion: PROTOCOL_VERSION, playgroundId: claims.playgroundId, filePath: claims.filePath, revision: claims.revision, role: "EDITOR" });
     if (!testMode && !initializingRooms.has(room)) {
-      initializingRooms.set(room, seedRoom(room, claims.playgroundId, claims.filePath, claims.revision).catch(error => { initializingRooms.delete(room); throw error; }));
+      initializingRooms.set(room, seedRoom(room, claims.playgroundId, claims.filePath, claims.revision).then(() => {
+        if (!shuttingDown && !ephemeralDocument(claims.filePath)) hydratedRooms.add(room);
+      }).catch(error => { initializingRooms.delete(room); throw error; }));
     }
     if (!testMode) await initializingRooms.get(room);
     // Loading the checkpoint can outlive a token or a membership change.
     await access.check();
+    if (shuttingDown) throw new CollaborationProtocolError("UNAVAILABLE");
     // The upstream server derives the document name from request.url. Strip
     // the per-user token so every authorized client joins the same CRDT room.
     request.url = `/${encodeURIComponent(room)}`;
@@ -172,6 +178,7 @@ async function seedRoom(room, playgroundId, filePath, revision) {
   // received during the fetch safely merges with the persisted state.
   if (redisBridge) {
     await redisBridge.subscribe(room, payload => {
+      if (shuttingDown) return;
       const update = Buffer.from(payload.data, "base64");
       if (payload.type === "update") Y.applyUpdate(document, update, redisOrigin);
       if (payload.type === "awareness") awarenessProtocol.applyAwarenessUpdate(document.awareness, update, redisOrigin);
@@ -206,30 +213,51 @@ async function seedRoom(room, playgroundId, filePath, revision) {
 }
 
 function schedulePersist(room) {
+  if (shuttingDown) return;
   clearTimeout(persistTimers.get(room));
   persistTimers.set(room, setTimeout(() => {
+    persistTimers.delete(room);
+    if (!hydratedRooms.has(room)) return;
+    const pending = persistInFlight.get(room);
+    if (pending) {
+      // One outstanding write per room. Snapshot the latest state after it settles.
+      const resume = () => { if (!persistTimers.has(room)) schedulePersist(room); };
+      void pending.then(resume, resume);
+      return;
+    }
     void persistRoom(room).catch(error => writeLog("error", "collaboration.persistence.failed", { code: "SAVE_FAILED" }, error));
   }, 1500));
 }
 
-async function persistRoom(room) {
-  persistTimers.delete(room);
+function persistRoom(room) {
+  const pending = persistInFlight.get(room);
+  if (pending) return pending;
+  const write = writeSnapshot(room).finally(() => persistInFlight.delete(room));
+  persistInFlight.set(room, write);
+  return write;
+}
+
+async function writeSnapshot(room) {
   const metadata = roomMetadata.get(room);
   if (!metadata || ephemeralDocument(metadata.filePath)) return;
   const document = getYDoc(room);
   const state = Buffer.from(Y.encodeStateAsUpdate(document)).toString("base64");
   const requestId = randomUUID();
-  const response = await fetch(new URL("/api/collaboration/snapshot", appUrl), {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-collaboration-secret": secret, "x-request-id": requestId },
-    signal: AbortSignal.timeout(10_000),
-    body: JSON.stringify({ room, state, protocolVersion: PROTOCOL_VERSION, playgroundId: metadata.playgroundId, filePath: metadata.filePath, revision: metadata.revision }),
-  });
-  if (!response.ok) {
-    writeLog("error", "collaboration.snapshot.failed", { requestId, httpStatus: response.status, code: "SAVE_FAILED" });
-    throw new Error("Unable to persist collaboration room");
+  let httpStatus;
+  try {
+    const response = await fetch(new URL("/api/collaboration/snapshot", appUrl), {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-collaboration-secret": secret, "x-request-id": requestId },
+      signal: AbortSignal.timeout(10_000),
+      body: JSON.stringify({ room, state, protocolVersion: PROTOCOL_VERSION, playgroundId: metadata.playgroundId, filePath: metadata.filePath, revision: metadata.revision }),
+    });
+    httpStatus = response.status;
+    if (!response.ok) throw new Error("Unable to persist collaboration room");
+    snapshotAckSchema.parse(await response.json());
+  } catch (error) {
+    writeLog("error", "collaboration.snapshot.failed", { requestId, httpStatus, code: "SAVE_FAILED" }, error);
+    throw error;
   }
-  snapshotAckSchema.parse(await response.json());
 }
 
 async function start() {
@@ -248,10 +276,25 @@ try { await start(); } catch (error) {
 async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
-  await Promise.allSettled(Array.from(roomMetadata.keys(), room => persistRoom(room)));
+  for (const timer of persistTimers.values()) clearTimeout(timer);
+  persistTimers.clear();
+  // Close sockets before capturing final state. The transport ignores messages
+  // and authorization completions once a socket enters its closing state.
   websocketServer.clients.forEach(client => client.close(1001, "Server shutting down"));
-  await redisBridge?.close();
-  server.close(() => process.exit(0));
+  await Promise.allSettled(persistInFlight.values());
+  const results = await Promise.allSettled(Array.from(hydratedRooms, persistRoom));
+  const failed = results.some(result => result.status === "rejected");
+  writeLog(failed ? "error" : "info", "collaboration.shutdown.persistence", {
+    status: failed ? "unconfirmed" : results.length ? "acknowledged" : "no_rooms",
+  });
+  try {
+    await redisBridge?.close();
+  } catch (error) {
+    writeLog("error", "collaboration.shutdown.failed", { code: "DEPENDENCY_FAILED" }, error);
+    process.exitCode = 1;
+  }
+  if (failed) process.exitCode = 1;
+  server.close(() => process.exit(process.exitCode ?? 0));
 }
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);

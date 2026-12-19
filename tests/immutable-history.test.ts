@@ -5,7 +5,8 @@ const auth = vi.hoisted(() => ({ user: vi.fn() }));
 vi.mock("@/features/auth/actions", () => ({ currentUser: auth.user }));
 vi.mock("@/lib/db", async () => ({ db: (await import("@/lib/mock-db")).mockDb }));
 import { mockDb } from "@/lib/mock-db";
-import { SaveUpdatedCode } from "@/features/playground/actions";
+import { getPlaygroundById, SaveUpdatedCode } from "@/features/playground/actions";
+import { updateTemplateFileContent } from "@/features/playground/libs";
 import { createPlaygroundSnapshot, restorePlaygroundSnapshot, deletePlaygroundSnapshot, listPlaygroundHistory } from "@/features/playground/actions/history";
 const tree = (text: string) => ({ folderName: "Root", items: [{ filename: "App", fileExtension: "tsx", content: text }] });
 async function project() {
@@ -20,6 +21,47 @@ beforeEach(() => auth.user.mockResolvedValue({ id: "mock-user-1", name: "Owner" 
 afterEach(() => vi.restoreAllMocks());
 
 describe("immutable history through application operations", () => {
+  it("reloads exact extensionless and hidden names after a versioned save", async () => {
+    const p = await project();
+    const root = { filename: "Dockerfile", fileExtension: "", content: "root" };
+    const nested = { filename: "Dockerfile", fileExtension: "", content: "nested" };
+    const hidden = { filename: ".gitignore", fileExtension: "", content: "node_modules" };
+    const source = { folderName: "Root", items: [root, { folderName: "config", items: [nested, hidden] }] };
+    const initial = data(await SaveUpdatedCode(p.id, source));
+    expect(updateTemplateFileContent(source, "config/Dockerfile", "updated nested")).toBe(true);
+    const saved = data(await SaveUpdatedCode(p.id, source, initial.version));
+
+    const reloaded = await getPlaygroundById(p.id);
+    expect(reloaded?.templateFiles[0]).toMatchObject({ version: saved.version, content: {
+      folderName: "Root",
+      items: [root, { folderName: "config", items: [{ ...nested, content: "updated nested" }, hidden] }],
+    } });
+    expect(root.content).toBe("root");
+  });
+
+  it("persists and reloads distinct nested duplicate-basename files after awaited saves", async () => {
+    const p = await project();
+    const treeWithDuplicates = {
+      folderName: "Root",
+      items: [
+        { folderName: "components", items: [
+          { filename: "button", fileExtension: "tsx", content: 'export const source = "COMPONENTS";' },
+        ] },
+        { folderName: "views", items: [
+          { filename: "button", fileExtension: "tsx", content: 'export const source = "VIEWS_EDITED";' },
+        ] },
+      ],
+    };
+
+    const saved = data(await SaveUpdatedCode(p.id, treeWithDuplicates));
+    const reloaded = await mockDb.templateFile.findUnique({
+      where: { playgroundId: p.id },
+    });
+
+    expect(saved.content).toEqual(treeWithDuplicates);
+    expect(reloaded?.content).toEqual(treeWithDuplicates);
+  });
+
   it("keeps a captured native tree/version unchanged after saves, repeated restores, and mutated return values", async () => {
     const p = await project();
     data(await SaveUpdatedCode(p.id, tree("original")));

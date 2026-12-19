@@ -1,0 +1,48 @@
+.layout[data-mode="maximized"] :is(.preview, .handle),
+.layout[data-mode="minimized"] :is(.terminal, .handle) {
+  display: none;
+}
+
+.layout[data-mode="maximized"] .terminal,
+.layout[data-mode="minimized"] .preview {
+  flex: 1 1 0 !important;
+}
+
+.sessions {
+  container-type: inline-size;
+}
+
+.pane:not([data-active="true"]) {
+  display: none;
+}
+
+.splitHint {
+  display: block;
+}
+
+@container (width >= 500px) {
+  .panes[data-split="true"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .panes[data-split="true"] .pane[data-side="left"] {
+    display: block;
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .panes[data-split="true"] .pane[data-side="right"] {
+    display: block;
+    grid-column: 2;
+    grid-row: 1;
+    border-inline-start: 1px solid var(--border);
+  }
+
+  .panes[data-split="true"] .pane[data-side="hidden"] {
+    display: none;
+  }
+
+  .splitHint {
+    display: none;
+  }
+}

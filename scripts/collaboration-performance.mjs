@@ -7,7 +7,7 @@ import WebSocket from "ws";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
 import { createProtocolWebSocket } from "../lib/collaboration-websocket.mjs";
-import { collaborationRoom, PROTOCOL_VERSION } from "../lib/collaboration-protocol.mjs";
+import { collaborationRoom, decodeFrame, PROTOCOL_VERSION } from "../lib/collaboration-protocol.mjs";
 import { TimingWindow, serverDiagnosticsSchema } from "../lib/collaboration-metrics.mjs";
 
 const baseline = "REMOVE|BASE|";
@@ -24,14 +24,17 @@ function vectors(doc) { return JSON.stringify([...Y.decodeStateVector(Y.encodeSt
 function assert(condition, message) { if (!condition) throw new Error(message); }
 
 /** Isolated real service, real sockets, deterministic edit schedule, fixture authority. */
-export async function runCollaborationPerformance(clientCounts = [2, 5, 10]) {
+export async function runCollaborationPerformance(clientCounts = [2, 5, 10], {
+  updatesPerRound = 1, authorityDelayMs = 0, coalesceUpdates = true,
+} = {}) {
+  assert([1, 5].includes(updatesPerRound) && [0, 100].includes(authorityDelayMs), "Unsupported fixture schedule");
   const results = [];
-  for (const count of clientCounts) results.push(await scenario(count));
+  for (const count of clientCounts) results.push(await scenario(count, { updatesPerRound, authorityDelayMs, coalesceUpdates }));
   return { environment: { transport: "loopback WebSocket", authority: "local authenticated HTTP fixture", database: "fixture checkpoints", redis: false,
-    node: process.version, platform: process.platform, sampleWindow: 256, rounds: 5 }, scenarios: results };
+    node: process.version, platform: process.platform, sampleWindow: 256, rounds: 5, updatesPerRound, authorityDelayMs, coalesceUpdates }, scenarios: results };
 }
 
-async function scenario(count) {
+async function scenario(count, { updatesPerRound, authorityDelayMs, coalesceUpdates }) {
   assert([2, 5, 10].includes(count), "Supported client counts are 2, 5, 10");
   const secret = "performance-fixture-private-secret";
   const key = new TextEncoder().encode(secret);
@@ -40,10 +43,13 @@ async function scenario(count) {
   const room = collaborationRoom(playgroundId, filePath, 1);
   const identity = { protocolVersion: PROTOCOL_VERSION, playgroundId, filePath, revision: 1, room };
   let checkpoint;
+  let authorizationRequests = 0;
   const app = http.createServer(async (request, response) => {
     if (request.headers["x-collaboration-secret"] !== secret) { response.writeHead(401).end(); return; }
     response.setHeader("content-type", "application/json");
     if (request.url === "/api/collaboration/access") {
+      authorizationRequests++;
+      if (authorityDelayMs) await pause(authorityDelayMs);
       try {
         const { payload } = await jwtVerify(String(request.headers.authorization || "").slice(7), key);
         if (payload.room !== room || payload.role !== "EDITOR") throw new Error("Invalid access");
@@ -68,6 +74,27 @@ async function scenario(count) {
   child.stdout.on("data", chunk => { logs += chunk.toString(); }); child.stderr.on("data", chunk => { logs += chunk.toString(); });
   child.once("error", error => { spawnError = error; });
   const documents = []; const providers = []; const timings = []; const ping = new TimingWindow(); const convergence = new TimingWindow();
+  let incrementalFrames = 0, mutatingFrames = 0, peakBurstFramesPerSocket = 0;
+  const burstFrames = new Map();
+  const expectedCloses = new WeakSet();
+  const unexpectedCloseCodes = [];
+  class MeasuredSocket extends WebSocket {
+    constructor(url, protocols) {
+      super(url, protocols);
+      this.on("close", code => { if (!expectedCloses.has(this)) unexpectedCloseCodes.push(code); });
+    }
+    send(frame, ...options) {
+      const message = decodeFrame(frame);
+      if (message.type === "sync" && message.subtype !== 0) mutatingFrames++;
+      if (message.type === "sync" && message.subtype === 2) {
+        incrementalFrames++;
+        const depth = (burstFrames.get(this) ?? 0) + 1;
+        burstFrames.set(this, depth);
+        peakBurstFramesPerSocket = Math.max(peakBurstFramesPerSocket, depth);
+      }
+      super.send(frame, ...options);
+    }
+  }
   const oracle = new Y.Doc();
   const diagnosticsUrl = `http://127.0.0.1:${port}/diagnostics`;
   async function diagnostics() {
@@ -87,7 +114,7 @@ async function scenario(count) {
       const token = await new SignJWT({ ...identity, role: "EDITOR", scope: "collaboration:write", userId: `client-${index}`, name: "Performance client", color: "#3b82f6" })
         .setProtectedHeader({ alg: "HS256" }).setIssuedAt().setExpirationTime("10m").sign(key);
       const provider = new WebsocketProvider(`ws://127.0.0.1:${port}`, room, doc, { disableBc: true,
-        WebSocketPolyfill: createProtocolWebSocket(WebSocket, undefined, sample => timing.record(sample.applyMs)), params: { token } });
+        WebSocketPolyfill: createProtocolWebSocket(MeasuredSocket, undefined, sample => timing.record(sample.applyMs), coalesceUpdates), params: { token } });
       providers.push(provider);
       await eventually(() => provider.synced && doc.getText("content").toString() === baseline, "Initial sync");
     }
@@ -95,17 +122,20 @@ async function scenario(count) {
     // same task before network delivery, so every client contributes an edit.
     const markers = [];
     for (let round = 0; round < 5; round++) {
+      burstFrames.clear();
       const started = performance.now();
       documents.forEach((doc, index) => {
-        const marker = `[r${round}c${index}]`; markers.push(marker);
-        doc.getText("content").insert(0, marker);
+        for (let edit = 0; edit < updatesPerRound; edit++) {
+          const marker = `[r${round}c${index}e${edit}]`; markers.push(marker);
+          doc.getText("content").insert(0, marker);
+        }
       });
       await eventually(equal, "Concurrent convergence"); convergence.record(performance.now() - started);
       for (const marker of markers) assert(documents[0].getText("content").toString().split(marker).length === 2, "Missing or duplicated concurrent edit");
     }
     // A controlled offline barrier creates overlapping deletes plus unique
     // insertions. Merge an independent oracle in reverse client order.
-    providers.forEach(provider => provider.disconnect());
+    providers.forEach(provider => { expectedCloses.add(provider.ws); provider.disconnect(); });
     await eventually(() => providers.every(provider => provider.ws === null), "Disconnect");
     documents.forEach((doc, index) => doc.transact(() => {
       const text = doc.getText("content"); text.delete(text.toString().indexOf("REMOVE|"), 7); text.insert(text.length, `[offline${index}]`);
@@ -134,7 +164,9 @@ async function scenario(count) {
     assert(server.activeSockets === count, "Duplicate or missing active sockets");
     assert(server.processing.samples > 0 && server.authorization.samples > 0, "Missing server timing samples");
     assert(!logs.includes(secret) && !logs.includes("Yjs was already imported") && !logs.includes("collaboration.message.rejected"), "Unsafe logs or rejected performance traffic");
-    return { clients: count, concurrentEdits: count * 5, offlineEdits: count, converged: true, lostUpdates: 0, finalCharacters: expected.length,
+    assert(unexpectedCloseCodes.length === 0, "Unexpected WebSocket close");
+    return { clients: count, concurrentEdits: count * 5 * updatesPerRound, offlineEdits: count, converged: true, lostUpdates: 0, finalCharacters: expected.length,
+      incrementalFrames, mutatingFrames, authorizationRequests, peakBurstFramesPerSocket, unexpectedCloseCodes: [...unexpectedCloseCodes],
       serverProcessing: server.processing, authorization: server.authorization, networkRoundTrip: ping.snapshot(),
       clientApplication: timings.map(timing => timing.snapshot()), roundConvergence: convergence.snapshot() };
   } finally {

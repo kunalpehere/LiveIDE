@@ -13,9 +13,9 @@ const template: TemplateFolder = { folderName: "Root", items: [
 const writeFile = vi.fn().mockResolvedValue(undefined);
 const restart = vi.fn().mockResolvedValue(undefined);
 const base = { projectId: "a", template, phase: "ready" as const, enabled: true, canEdit: true, writeFile, restart };
-function draft(content: string, path = "src/App.tsx") {
+function draft(content: string, path = "src/App.tsx", baseline?: string) {
   const [filename, fileExtension] = path.split("/").at(-1)!.split(".");
-  const originalContent = path === "package.json" ? "{}" : "saved";
+  const originalContent = baseline ?? (path === "package.json" ? "{}" : "saved");
   useFileExplorer.getState().setOpenFiles([{ id: path, filename, fileExtension, content, originalContent, hasUnsavedChanges: content !== originalContent }]);
 }
 beforeEach(() => { vi.useFakeTimers(); writeFile.mockReset().mockResolvedValue(undefined); restart.mockReset().mockResolvedValue(undefined);
@@ -60,6 +60,21 @@ it("contains sync errors, retries with Run, and prevents viewer draft writes", a
   await act(async () => { await result.current.run(); }); expect(writeFile).toHaveBeenCalledTimes(2);
   rerender({ ...base, canEdit: false }); act(() => draft("viewer")); await pause(); await act(async () => { await result.current.run(); }); expect(writeFile).toHaveBeenCalledTimes(2);
 });
+it("reports incomplete writes and keeps a newer draft pending until its own write finishes", async () => {
+  writeFile.mockResolvedValueOnce("unavailable");
+  const { result } = renderHook(() => useLivePreview(base));
+  act(() => draft("unavailable draft")); await pause();
+  expect(result.current.status).toBe("incomplete");
+  const first = deferred<void>();
+  writeFile.mockReturnValueOnce(first.promise);
+  act(() => draft("older draft")); await pause();
+  act(() => draft("new draft"));
+  await act(async () => first.resolve());
+  expect(result.current.status).toBe("pending");
+  await pause();
+  expect(result.current.status).toBe("synced");
+  expect(writeFile).toHaveBeenLastCalledWith("src/App.tsx", "new draft");
+});
 it("does not continue an old project's write batch after a switch", async () => {
   const pending = deferred<void>(); writeFile.mockReturnValueOnce(pending.promise);
   const { rerender } = renderHook(props => useLivePreview(props), { initialProps: base }); act(() => draft("old")); await pause();
@@ -67,11 +82,17 @@ it("does not continue an old project's write batch after a switch", async () => 
 });
 it("overlays duplicate basenames by path without mutating saved templates", () => {
   const tree: TemplateFolder = { folderName: "Root", items: [template.items[0], { folderName: "other", items: [{ filename: "App", fileExtension: "tsx", content: "other saved" }] }] };
-  draft("other draft", "other/App.tsx");
+  draft("other draft", "other/App.tsx", "other saved");
   const result = draftTemplate(tree, "a");
   expect((result.items[0] as TemplateFolder).items[0]).toMatchObject({content:"saved"});
   expect((result.items[1] as TemplateFolder).items[0]).toMatchObject({content:"other draft"});
   expect((tree.items[1] as TemplateFolder).items[0]).toMatchObject({content:"other saved"}); expect(draftTemplate(tree, "b")).toEqual(tree);
+});
+
+it("keeps a conflicting draft in the editor without overlaying the newer saved content", () => {
+  draft("local draft", "src/App.tsx", "previous revision");
+  expect(draftTemplate(template, "a")).toEqual(template);
+  expect(useFileExplorer.getState().openFiles[0]).toMatchObject({ content: "local draft", hasUnsavedChanges: true });
 });
 
 it("tracks the mounted draft baseline after Stop/Run so reverting or closing reaches the runtime", async () => {

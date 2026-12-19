@@ -25,7 +25,7 @@ function runtimeFixture() {
     spawn: vi.fn()
       .mockResolvedValueOnce(install)
       .mockImplementationOnce(async () => {
-        queueMicrotask(() => serverReady?.(5173, "http://localhost:5173"));
+        queueMicrotask(() => serverReady?.(5173, "https://fixture-5173.local.webcontainer.io/"));
         return server;
       }),
     on: vi.fn((_event: string, listener: (port: number, url: string) => void) => {
@@ -45,6 +45,60 @@ afterEach(() => {
 });
 
 describe("WebContainerSessionService", () => {
+  it("bounds stalled SDK boot and Retry without replacing an unresolved SDK instance", async () => {
+    vi.useFakeTimers();
+    const late = runtimeFixture(), recovered = runtimeFixture();
+    let finishBoot!: (instance: WebContainer) => void;
+    const boot = vi.fn()
+      .mockImplementationOnce(() => new Promise<WebContainer>(resolve => { finishBoot = resolve; }))
+      .mockResolvedValueOnce(recovered.instance);
+    const service = new WebContainerSessionService(boot, { bootTimeoutMs: 100 });
+    const startup = expect(service.setup("editor-project", files)).rejects.toThrow("initialization timed out");
+    await vi.advanceTimersByTimeAsync(100);
+    await startup;
+    expect(service.getState()).toMatchObject({ phase: "failed", instance: null, serverUrl: null });
+    const retry = expect(service.restart()).rejects.toThrow("initialization timed out");
+    await vi.advanceTimersByTimeAsync(100);
+    await retry;
+    expect(boot).toHaveBeenCalledOnce();
+
+    finishBoot(late.instance);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(late.instance.teardown).toHaveBeenCalledOnce();
+    expect(late.instance.mount).not.toHaveBeenCalled();
+    expect(late.instance.fs.writeFile).not.toHaveBeenCalled();
+    expect(late.instance.spawn).not.toHaveBeenCalled();
+    expect(boot).toHaveBeenCalledOnce();
+    await service.restart();
+    expect(service.getState()).toMatchObject({ phase: "ready", instance: recovered.instance });
+    expect(boot).toHaveBeenCalledTimes(2);
+    expect(recovered.instance.mount).toHaveBeenCalledExactlyOnceWith(files);
+    expect(recovered.instance.teardown).not.toHaveBeenCalled();
+    service.teardown();
+  });
+
+  it("does not start a replacement SDK boot after stopping a Retry queued behind a stalled SDK", async () => {
+    vi.useFakeTimers();
+    const late = runtimeFixture();
+    let finishBoot!: (instance: WebContainer) => void;
+    const boot = vi.fn(() => new Promise<WebContainer>(resolve => { finishBoot = resolve; }));
+    const service = new WebContainerSessionService(boot, { bootTimeoutMs: 100 });
+    const startup = expect(service.setup("editor-project", files)).rejects.toThrow("initialization timed out");
+    await vi.advanceTimersByTimeAsync(100);
+    await startup;
+    const retry = expect(service.restart()).rejects.toThrow("cancelled");
+    await vi.advanceTimersByTimeAsync(0);
+    service.stop();
+    await retry;
+    finishBoot(late.instance);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(boot).toHaveBeenCalledOnce();
+    expect(late.instance.teardown).toHaveBeenCalledOnce();
+    expect(late.instance.mount).not.toHaveBeenCalled();
+    expect(service.getState().phase).toBe("stopped");
+    service.teardown();
+  });
+
   it("disposes a runtime that finishes booting after the last consumer leaves", async () => {
     vi.useFakeTimers();
     const fixture = runtimeFixture();
@@ -103,7 +157,7 @@ describe("WebContainerSessionService", () => {
       phase: "ready",
       projectId: "project-1",
       instance: fixture.instance,
-      serverUrl: "http://localhost:5173",
+      serverUrl: "https://fixture-5173.local.webcontainer.io/",
       error: null,
     });
 

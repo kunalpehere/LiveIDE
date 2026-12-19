@@ -2,7 +2,6 @@
 
 import React, { useEffect, useRef, useState, forwardRef, useImperativeHandle, useCallback } from "react";
 import { Terminal } from "@xterm/xterm";
-import type { SpawnOptions, WebContainer, WebContainerProcess } from "@webcontainer/api";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { SearchAddon } from "@xterm/addon-search";
@@ -11,17 +10,17 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Search, Copy, Trash2, Download, Square } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { waitForOperation } from "../service/runtime-operation";
-import { consumeProcessOutput } from "../service/process-output";
+import { RuntimeCancelledError } from "../service/runtime-operation";
+import type { TerminalSession, TerminalSessions } from "../service/terminal-sessions";
 import { TerminalOutputQueue, TERMINAL_SCROLLBACK, TERMINAL_HISTORY_LIMIT, TERMINAL_INPUT_LIMIT } from "../service/terminal-output";
 
 interface TerminalProps {
-  webcontainerUrl?: string;
   className?: string;
   theme?: "dark" | "light";
-  webContainerInstance?: WebContainer | null;
-  runtimeReady?: boolean;
-  spawnProcess?: (command: string, args?: string[], options?: SpawnOptions) => Promise<WebContainerProcess>;
+  sessions: TerminalSessions;
+  session: TerminalSession;
+  runtimeReady: boolean;
+  onActivate?: () => void;
 }
 export interface TerminalRef {
   writeToTerminal: (data: string) => void;
@@ -34,36 +33,38 @@ const themes = {
 };
 
 const TerminalComponent = forwardRef<TerminalRef, TerminalProps>((props, ref) => {
+  const { sessions } = props;
+  const { id, kind, name, status } = props.session;
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
   const queue = useRef<TerminalOutputQueue | null>(null);
   const search = useRef<SearchAddon | null>(null);
-  const latest = useRef(props);
-  latest.current = props;
   const line = useRef("");
   const history = useRef<string[]>([]);
   const historyIndex = useRef(-1);
-  const command = useRef<{ controller: AbortController; process: WebContainerProcess | null } | null>(null);
+  const command = useRef(false);
+  const fitToHost = useRef<(() => void) | null>(null);
   const [busy, setBusy] = useState(false);
   const [truncated, setTruncated] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [showSearch, setShowSearch] = useState(false);
   const [failure, setFailure] = useState(false);
-  const ready = Boolean(props.webContainerInstance && (props.runtimeReady ?? true));
+  const [inputError, setInputError] = useState<string | null>(null);
   const write = useCallback((text: string) => queue.current?.enqueue(text), []);
   const prompt = useCallback(() => { line.current = ""; historyIndex.current = -1; write("\r\n$ "); }, [write]);
   const stopCommand = useCallback(() => {
-    const active = command.current;
-    if (!active) return;
-    active.controller.abort(); active.process?.kill();
-    active.process = null;
-  }, []);
+    sessions.stop(id);
+  }, [id, sessions]);
   const clear = useCallback(() => {
     line.current = ""; historyIndex.current = -1;
+    sessions.clearOutput(id);
     queue.current?.clear(() => term.current?.reset());
-    setTruncated(false); write("LiveIDE terminal\r\n");
-    if (!command.current) prompt();
-  }, [write, prompt]);
+    setTruncated(false);
+    if (kind === "command") {
+      write("LiveIDE terminal\r\n");
+      if (!command.current) prompt();
+    }
+  }, [id, kind, sessions, write, prompt]);
   useImperativeHandle(ref, () => ({writeToTerminal: write, clearTerminal: clear, focusTerminal: () => term.current?.focus()}));
 
   useEffect(() => {
@@ -75,6 +76,7 @@ const TerminalComponent = forwardRef<TerminalRef, TerminalProps>((props, ref) =>
     terminal.open(host.current); term.current = terminal; search.current = finder;
     const output = new TerminalOutputQueue((data, parsed) => terminal.write(data, parsed), () => setTruncated(true), () => setFailure(true));
     queue.current = output;
+    const unsubscribeOutput = sessions.subscribeOutput(id, write);
     let disposed = false;
     const execute = async () => {
       if (command.current) return;
@@ -87,43 +89,27 @@ const TerminalComponent = forwardRef<TerminalRef, TerminalProps>((props, ref) =>
       if (text === "clear") { clear(); return; }
       if (text === "help") { write("\r\nCommands: clear, history, help. Other commands run in the project runtime.\r\nCtrl+C stops a command.\r\n"); prompt(); return; }
       if (text === "history") { write("\r\n" + history.current.map((item, index) => `${index + 1}  ${item}`).join("\r\n")); prompt(); return; }
-      const current = latest.current;
-      if (!current.webContainerInstance || current.runtimeReady === false) { write("\r\nRuntime is not ready. Start or retry it before running commands."); prompt(); return; }
-      const active = {controller: new AbortController(), process: null as WebContainerProcess | null};
-      let exited = false;
-      command.current = active; setBusy(true); write("\r\n");
+      if (!sessions.isRuntimeReady()) { write("\r\nRuntime is not ready. Start or retry it before running commands."); prompt(); return; }
+      command.current = true; setBusy(true); write("\r\n");
       try {
         const [cmd, ...args] = text.split(/\s+/);
-        const spawned = current.spawnProcess ? current.spawnProcess(cmd, args, {terminal: {cols: terminal.cols, rows: terminal.rows}})
-          : current.webContainerInstance.spawn(cmd, args, {terminal: {cols: terminal.cols, rows: terminal.rows}});
-        // A spawn can finish after cancellation; dispose its late process.
-        void spawned.then(process => { if (active.controller.signal.aborted) { process.kill(); void process.exit.catch(() => undefined); } }, () => undefined);
-        const process = await waitForOperation(spawned, active.controller.signal); active.process = process;
-        void process.exit.catch(() => undefined);
-        let budget = 0;
-        const piping = consumeProcessOutput(process.output, active.controller.signal, async data => {
-          if (disposed || active.controller.signal.aborted) return;
-          output.enqueue(data); budget += data.length;
-          if (budget >= 16 * 1024) { budget = 0; await new Promise(resolve => setTimeout(resolve, 0)); }
-        });
-        void piping.catch(() => undefined);
-        const outputFailure = piping.then(() => new Promise<number>(() => undefined));
-        const code = await waitForOperation(Promise.race([process.exit, outputFailure]), active.controller.signal);
-        exited = true;
-        await waitForOperation(piping, active.controller.signal, 1000, "Output stream did not close").catch(() => {
-          if (!active.controller.signal.aborted && !disposed) write("\r\n[Remaining command output could not be drained]");
-        });
-        active.controller.abort();
+        const code = await sessions.runCommand(id, cmd, args, {cols: terminal.cols, rows: terminal.rows});
         if (!disposed) write(`\r\nProcess exited with code ${code}.`);
       } catch (error) {
-        if (!disposed) write(active.controller.signal.aborted ? "\r\nCommand stopped." : `\r\nCommand failed: ${error instanceof Error ? error.message : "Unable to run command"}`);
+        if (!disposed) write(error instanceof RuntimeCancelledError ? "\r\nCommand stopped." : `\r\nCommand failed: ${error instanceof Error ? error.message : "Unable to run command"}`);
       } finally {
-        active.controller.abort(); if (!exited) active.process?.kill();
-        if (command.current === active) command.current = null;
-        if (!disposed) { setBusy(false); prompt(); }
+        if (!disposed) { command.current = false; setBusy(false); prompt(); }
       }
     };
     const input = terminal.onData(data => {
+      if (kind === "shell") {
+        void sessions.send(id, data).catch(error => {
+          if (!disposed && !(error instanceof RuntimeCancelledError)) {
+            setInputError(error instanceof Error ? error.message : "Terminal input could not be sent.");
+          }
+        });
+        return;
+      }
       if (data === "\x03") {
         if (command.current) stopCommand(); else {write("^C"); prompt();}
         return;
@@ -144,27 +130,42 @@ const TerminalComponent = forwardRef<TerminalRef, TerminalProps>((props, ref) =>
       const text = data.replace(/[\x00-\x1f\x7f]/g, "").slice(0, TERMINAL_INPUT_LIMIT - line.current.length);
       line.current += text; write(text);
     });
-    output.enqueue("LiveIDE terminal\r\nType 'help' for available commands.\r\n$ ");
+    if (kind === "command") output.enqueue("LiveIDE terminal\r\nType 'help' for available commands.\r\n$ ");
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
     const resize = () => {
       if (resizeTimer) clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(() => { if (!disposed) {
+      resizeTimer = setTimeout(() => { if (!disposed && host.current?.clientWidth && host.current.clientHeight) {
         try {
           const dimensions = fit.proposeDimensions();
-          if (dimensions) terminal.resize(Math.min(dimensions.cols, 500), Math.min(dimensions.rows, 200));
+          if (dimensions) {
+            const cols = Math.max(2, Math.min(dimensions.cols, 500));
+            const rows = Math.max(1, Math.min(dimensions.rows, 200));
+            terminal.resize(cols, rows);
+            sessions.resize(id, { cols, rows });
+          }
         }
         catch { setFailure(true); }
       } }, 100);
     };
+    fitToHost.current = resize;
     const observer = new ResizeObserver(resize); observer.observe(host.current); resize();
     return () => {
       disposed = true; if (resizeTimer) clearTimeout(resizeTimer);
-      observer.disconnect(); input.dispose(); stopCommand(); command.current = null;
-      output.dispose(); terminal.dispose(); queue.current = null; term.current = null; search.current = null;
+      observer.disconnect(); input.dispose(); unsubscribeOutput();
+      fitToHost.current = null; command.current = false;
+      output.dispose(); queue.current = null; term.current = null; search.current = null;
+      // xterm's viewport schedules initialization on a timer during open().
+      // Detach immediately, but allow that callback to finish before disposing
+      // the renderer when Strict Mode replays the effect in the same turn.
+      terminal.element?.remove();
+      setTimeout(() => terminal.dispose(), 0);
     };
-  }, [clear, prompt, stopCommand, write]);
+  }, [clear, id, kind, prompt, sessions, stopCommand, write]);
   useEffect(() => { if (term.current) term.current.options.theme = themes[props.theme ?? "dark"]; }, [props.theme]);
-  useEffect(() => { if (!ready) stopCommand(); return () => stopCommand(); }, [ready, props.webContainerInstance, stopCommand]);
+  useEffect(() => {
+    if (term.current) term.current.options.disableStdin = kind === "shell" && status !== "running";
+    if (status === "running") fitToHost.current?.();
+  }, [kind, status]);
   if (failure) throw new Error("Terminal display failed");
 
   const copy = async () => { const selected = term.current?.getSelection(); if (selected && navigator.clipboard) await navigator.clipboard.writeText(selected).catch(() => undefined); };
@@ -175,12 +176,13 @@ const TerminalComponent = forwardRef<TerminalRef, TerminalProps>((props, ref) =>
     const anchor = document.createElement("a"); anchor.href = url; anchor.download = "terminal-log.txt"; anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 0);
   };
-  return <div className={cn("flex flex-col h-full bg-background border rounded-lg overflow-hidden", props.className)}>
-    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b bg-muted/50">
-      <div className="flex items-center gap-2 text-xs"><span>Terminal</span><span>{ready ? busy ? "Running command" : "Ready" : "Runtime unavailable"}</span></div>
-      <div className="flex items-center gap-1">
+  const label = kind === "command" ? "Project terminal" : `${name} terminal`;
+  return <div className={cn("flex h-full min-w-0 flex-col overflow-hidden bg-background", props.className)}>
+    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-muted/50 px-2 py-2 sm:px-3">
+      <div className="min-w-0 truncate text-xs" title={name}>{kind === "command" ? props.runtimeReady ? busy ? "Running command" : "Ready" : "Runtime unavailable" : name}</div>
+      <div className="flex min-w-0 flex-wrap items-center gap-1">
         {showSearch && <Input aria-label="Search terminal" placeholder="Search..." value={searchTerm} onChange={event => {setSearchTerm(event.target.value); search.current?.findNext(event.target.value);}} className="h-6 w-32 text-xs" />}
-        <Button variant="ghost" size="icon" className="size-7" aria-label="Stop terminal command" disabled={!busy} onClick={stopCommand}><Square className="size-3" /></Button>
+        {kind === "command" && <Button variant="ghost" size="icon" className="size-7" aria-label="Stop terminal command" disabled={!busy} onClick={stopCommand}><Square className="size-3" /></Button>}
         <Button variant="ghost" size="icon" className="size-7" aria-label="Search terminal output" onClick={() => setShowSearch(value => !value)}><Search className="size-3" /></Button>
         <Button variant="ghost" size="icon" className="size-7" aria-label="Copy terminal selection" onClick={copy}><Copy className="size-3" /></Button>
         <Button variant="ghost" size="icon" className="size-7" aria-label="Download retained terminal output" onClick={download}><Download className="size-3" /></Button>
@@ -188,7 +190,8 @@ const TerminalComponent = forwardRef<TerminalRef, TerminalProps>((props, ref) =>
       </div>
     </div>
     {truncated && <div role="status" className="px-3 py-1 text-xs text-muted-foreground">Older pending output omitted. Download contains retained output only.</div>}
-    <div className="flex-1 min-h-0 relative"><div ref={host} aria-label="Project terminal" className="absolute inset-0 p-2" /></div>
+    {inputError && <div role="status" className="px-3 py-1 text-xs text-destructive">{inputError}</div>}
+    <div className="relative min-h-0 flex-1"><div ref={host} onFocus={props.onActivate} role="group" aria-label={label} className="absolute inset-0 p-2" /></div>
   </div>;
 });
 TerminalComponent.displayName = "TerminalComponent";

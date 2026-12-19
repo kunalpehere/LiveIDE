@@ -5,11 +5,12 @@ import { Button } from "@/components/ui/button";
 import { createPlayground } from "@/features/playground/actions";
 import { Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 const AddNewButton = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const router = useRouter();
 
   const handleSubmit = async (data: {
@@ -34,12 +35,13 @@ const AddNewButton = () => {
 
   return (
     <>
-      <Button variant="brand" onClick={() => setIsModalOpen(true)}>
+      <Button ref={triggerRef} variant="brand" onClick={() => setIsModalOpen(true)}>
         <Plus />
         Create project
       </Button>
       <TemplateSelectionModal
         isOpen={isModalOpen}
+        triggerRef={triggerRef}
         onClose={() => setIsModalOpen(false)}
         onSubmit={handleSubmit}
       />

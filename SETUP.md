@@ -1,45 +1,70 @@
-# Local setup
+# Local Setup
 
-Use Node.js 22 and npm. Run `npm ci` and `npm run prisma:generate` after cloning the repository.
+## Requirements
 
-## Environment configuration
+Use Node.js 22 and npm. Browser execution requires a WebContainer-compatible browser with cross-origin isolation. Use a dedicated MongoDB replica set for persistent development and a separate test database for automated browser or recovery scenarios.
 
-Create a private `.env.local` file in the project root. Environment files are ignored by Git and are not supplied with the repository.
-
-| Setting | Purpose |
-| --- | --- |
-| `AUTH_SECRET` | A randomly generated authentication secret. |
-| `DATABASE_URL` | Your MongoDB connection URI, including a database name. Use a replica set for transaction support. |
-| `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET` | Your GitHub OAuth application credentials, configured together if using GitHub sign-in. |
-| `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | Your Google OAuth application credentials, configured together if using Google sign-in. |
-| `ENABLE_MOCK_DB` | Set to `true` only for local development without MongoDB. This also enables guest sign-in. Data is held in memory and lost on restart. |
-
-Generate a secret locally with:
+## Installation
 
 ```bash
-node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+npm ci
+npm run prisma:generate
 ```
 
-Configure an OAuth provider for sign-in when using MongoDB. With a database configured, apply the Prisma schema using `npm run db:push`. Start the app with `npm run dev` and open [localhost:3000](http://localhost:3000).
+Create an ignored `.env.local` using [the environment template](.env.example). Keep actual credentials outside Git.
 
-## Optional collaboration
+## Choose a local mode
 
-Set `NEXT_PUBLIC_COLLABORATION_URL` to `ws://localhost:1234` and generate an independent `COLLABORATION_SECRET`. The application and collaboration service must receive the same collaboration secret. Restart the application after changing settings.
+| Setting | Temporary guest walkthrough | Persistent workspace |
+| --- | --- | --- |
+| `ENABLE_MOCK_DB` | `true` | `false` |
+| `AUTH_SECRET` | Independently generated random value | Independently generated random value |
+| `DATABASE_URL` | Leave unset | MongoDB replica-set URI with the intended database |
+| OAuth provider | Guest sign-in in development | Configure a Google or GitHub ID/secret pair |
 
-With the application running, start the collaboration service in a separate terminal:
+Use a password manager or the following command in a private terminal to generate a secret.
+
+```bash
+node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"
+```
+
+For Google OAuth, register `http://localhost:3000/api/auth/callback/google`. For GitHub OAuth sign-in, register `http://localhost:3000/api/auth/callback/github`. Set the local application origin consistently in `AUTH_URL` and your provider configuration. GitHub repository browsing, import, and publishing require a separate OAuth application and repository connection.
+
+Verify that the configured MongoDB replica set has a writable primary. For a **new** development database, confirm the URI names the intended database and then initialize its schema. The explicit environment file also supplies the URI to the Prisma CLI.
+
+```bash
+node --env-file=.env.local ./node_modules/prisma/build/index.js db push
+```
+
+Skip schema initialization for guest mode or an already initialized database. Start the app and open `http://localhost:3000`.
+
+```bash
+npm run dev
+```
+
+Guest projects are stored in memory and disappear when the application process stops.
+
+## Optional real-time collaboration
+
+Use persistent mode. In `.env.local`, set `NEXT_PUBLIC_COLLABORATION_URL=ws://localhost:1234`, `COLLABORATION_APP_URL=http://localhost:3000`, and a separate random `COLLABORATION_SECRET`. The application and collaboration server need the same collaboration secret. Keep the service bound to loopback for local use. Start the application, then run the following command in a second terminal.
 
 ```bash
 node --env-file=.env.local scripts/collaboration-server.mjs
 ```
 
-For multiple collaboration instances, an optional `REDIS_URL` enables the Redis relay.
+For an orderly shutdown, stop the collaboration process first and keep Next.js and MongoDB available while its final snapshot completes. A logged `unconfirmed` outcome requires checking the persisted checkpoint before assuming the latest shared state is durable.
 
 ## Optional AI
 
-Set `AI_ENABLED` to `true`, choose `AI_PROVIDER`, and configure `AI_PROVIDER_URL` and `AI_MODEL` for your provider. AI remains disabled until enabled and configured.
+Set `AI_ENABLED=true`, `AI_PROVIDER=ollama`, `AI_PROVIDER_URL`, and `AI_MODEL` after starting a compatible Ollama endpoint and installing the model. Requests can send selected code and prompts to the configured provider. Leave this feature disabled if it is not needed.
 
 ## Production configuration
 
-Use your deployment platform's secret settings for credentials. Disable mock and collaboration test modes, use independent random secrets of at least 32 characters, and configure real OAuth providers and MongoDB. Production collaboration requires a secure `wss://` URL and an HTTPS `COLLABORATION_APP_URL`. The public collaboration URL is embedded at build time, so changes require a rebuild.
+Supply credentials through private environment configuration. Use real MongoDB and OAuth, keep mock and collaboration test modes off, and use different authentication and collaboration secrets. When collaboration is enabled, configure an HTTPS application backchannel and a WSS endpoint trusted by clients. Start the database, application, and standalone collaboration service in dependency order. Configure a TLS reverse proxy or equivalent trusted ingress for the service and backchannel.
 
-Keep credentials and local environment files out of Git.
+```bash
+npm run build
+npm run start
+```
+
+The public WebSocket URL is embedded at build time. Standalone collaboration hosting and a restricted Atlas connection on Vercel still require verification. See the [architecture overview](docs/architecture.md) and [verification summary](docs/verification.md).

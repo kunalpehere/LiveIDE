@@ -9,6 +9,8 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // Resolve NextAuth's extensionless Next.js imports through Vite.
+    server: { deps: { inline: ["next-auth"] } },
     include: ["tests/**/*.test.{ts,tsx}"],
     setupFiles: ["tests/setup.ts"],
     clearMocks: true,
