@@ -18,9 +18,9 @@
 
 ## Application Showcase
 
-![LiveIDE desktop workspace showing the file explorer, Monaco editor, terminal, and preview startup panel](docs/images/liveide-editor.png)
+![LiveIDE landing page](docs/images/liveide-landing.png)
 
-*The desktop workspace with a React TypeScript starter during browser runtime startup.*
+*The LiveIDE landing page with a preview of the collaborative workspace.*
 
 ## Overview
 

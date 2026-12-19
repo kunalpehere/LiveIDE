@@ -79,7 +79,6 @@ collaboration-test-results/
 
 # Legacy media retained locally after index cleanup
 /docs/images/liveide-editor-running.png
-/docs/images/liveide-landing.png
 /docs/images/liveide-projects.png
 /docs/images/liveide-showcase.gif
 /public/angular
