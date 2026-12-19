@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { encode } from "next-auth/jwt";
 import type * as Monaco from "monaco-editor";
+import { collaboratorContext, confirmCollaboratorRemoval, createReactProject, expectWorkspaceRole, signInGuest } from "./workspace-fixture";
 
 test("follow crosses files, follows selections and scroll, preserves drafts and stops on navigation, leave and access loss", async ({ page, browser }, info) => {
   test.skip(info.project.name !== "collaboration-chromium", "Uses the dedicated real collaboration service configuration");
@@ -9,9 +9,9 @@ test("follow crosses files, follows selections and scroll, preserves drafts and 
   // Runtime execution has its own suite; avoid two unrelated npm installations.
   await page.addInitScript(() => Object.defineProperty(globalThis, "crossOriginIsolated", { value: false }));
   page.on("pageerror", error => errors.push(error.message));
-  await page.goto("/auth/sign-in");
-  await page.getByRole("button", { name: "Continue as guest" }).click();
-  await page.getByRole("link", { name: "React TypeScript Starter" }).first().click();
+  await signInGuest(page);
+  await createReactProject(page, "Follow collaborator");
+  const projectUrl = page.url();
   await page.getByRole("button", { name: "Share", exact: true }).click();
   await page.getByRole("combobox", { name: "Invitation role", exact: true }).selectOption("VIEWER");
   await page.getByRole("button", { name: "Create invitation", exact: true }).click();
@@ -21,18 +21,18 @@ test("follow crosses files, follows selections and scroll, preserves drafts and 
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "App.tsx", exact: true }).click();
   await expect(page.getByText(/1 online/)).toBeVisible();
-  const context = await browser.newContext();
-  await context.addInitScript(() => Object.defineProperty(globalThis, "crossOriginIsolated", { value: false }));
-  const cookieName = "authjs.session-token";
-  const cookie = await encode({ secret: "playwright-local-only-secret", salt: cookieName,
-    token: { sub: "mock-user-2", name: "Project Collaborator", email: "collaborator@example.com", role: "USER" } });
-  await context.addCookies([{ name: cookieName, value: cookie, domain: "localhost", path: "/", httpOnly: true, sameSite: "Lax" }]);
+  const context = await collaboratorContext(browser, new URL(projectUrl).origin);
   const follower = await context.newPage();
   follower.on("pageerror", error => errors.push(error.message));
   try {
     await follower.goto(invitationLink);
+    await expectWorkspaceRole(follower, projectUrl, null);
+    const acceptance = follower.waitForResponse(response =>
+      response.url() === invitationLink && response.request().method() === "POST");
     await follower.getByRole("button", { name: "Accept invitation", exact: true }).click();
-    await expect(follower).toHaveURL(page.url());
+    expect((await acceptance).ok()).toBe(true);
+    await expect(follower).toHaveURL(projectUrl);
+    await expectWorkspaceRole(follower, projectUrl, "VIEWER");
     await follower.getByRole("button", { name: "App.css", exact: true }).click();
     const leaderEditor = await editorHandle(page);
     const followerEditor = await editorHandle(follower);
@@ -100,11 +100,13 @@ test("follow crosses files, follows selections and scroll, preserves drafts and 
     await expect(viewerOption).toBeEnabled();
     await ownerSelect.selectOption((await viewerOption.getAttribute("value"))!);
     await page.getByRole("button", { name: "Share", exact: true }).click();
-    await page.getByRole("button", { name: "Remove collaborator@example.com" }).click();
+    await confirmCollaboratorRemoval(page);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Stop following" })).toHaveCount(0);
     await expect(page.getByText(/participant left/)).toBeVisible();
-    await expect(revoked.getByRole("combobox", { name: "Follow collaborator" })).toBeDisabled();
+    await expectWorkspaceRole(revoked, projectUrl, null);
+    await expect(revoked.getByRole("heading", { name: "Workspace unavailable", exact: true })).toBeVisible();
+    await expect(revoked.getByRole("combobox", { name: "Follow collaborator" })).toHaveCount(0);
     expect(errors).toEqual([]);
     await leaderEditor.dispose(); await followerEditor.dispose();
   } finally { await context.close().catch(() => {}); }

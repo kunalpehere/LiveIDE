@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { collaborator, collaboratorContext, confirmCollaboratorRemoval, createReactProject, expectWorkspaceRole } from "./workspace-fixture";
 
 async function signInAsGuest(page: Page) {
   await page.goto("/dashboard");
@@ -30,18 +31,24 @@ test("guest can open a starter playground and select a source file", async ({ pa
   await expect(diagnostics.getByText(/Server measurements unavailable/)).toBeVisible();
 });
 
-test("playground owner can invite and remove a collaborator", async ({ page }) => {
+test("playground owner can invite and remove a collaborator", async ({ page, browser }) => {
+  await page.addInitScript(() => Object.defineProperty(window, "crossOriginIsolated", { value: false }));
   await signInAsGuest(page);
-  await page.getByRole("link", { name: "React TypeScript Starter" }).first().click();
+  await createReactProject(page, "Collaborator removal");
+  const projectUrl = page.url();
   await page.getByRole("button", { name: "Share", exact: true }).click();
 
-  await expect(page.getByRole("heading", { name: "Share playground" })).toBeVisible();
-  await page.getByRole("textbox", { name: "Collaborator email" }).fill("collaborator@example.com");
-  await page.getByRole("button", { name: "Add member" }).click();
-
-  await expect(page.getByText("Project Collaborator", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Remove collaborator@example.com" }).click();
-  await expect(page.getByText("Project Collaborator", { exact: true })).not.toBeVisible();
+  const share = page.getByRole("dialog", { name: "Share playground" });
+  await share.getByRole("textbox", { name: "Collaborator email" }).fill(collaborator.email);
+  await share.getByRole("button", { name: "Add member" }).click();
+  await expect(share.getByText(collaborator.name, { exact: true })).toBeVisible();
+  const context = await collaboratorContext(browser, new URL(projectUrl).origin);
+  try {
+    const recipient = await context.newPage();
+    await expectWorkspaceRole(recipient, projectUrl, "EDITOR");
+    await confirmCollaboratorRemoval(page);
+    await expectWorkspaceRole(recipient, projectUrl, null);
+  } finally { await context.close(); }
 });
 
 test("playground owner can create a named history snapshot", async ({ page }) => {

@@ -74,12 +74,17 @@ test("Monaco diagnoses React and tracks workspace model changes", async ({ page 
       editor.setPosition({ lineNumber: 1, column: 10 });
       await editor.getAction("editor.action.wordHighlight.trigger")?.run();
     });
-    await edit(`${original}\n// retained directory draft`);
+    const lineEnding = await activeModel.evaluate(snapshot => snapshot!.model.getEOL());
+    const requestedDraft = `${original}${lineEnding}// retained directory draft`;
+    await edit(requestedDraft);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("button", { name: "Preview & terminal", exact: true }).click();
     await page.getByRole("button", { name: "Editor", exact: true }).click();
     expect(await activeModel.evaluate(snapshot => snapshot!.editor.getModel() === snapshot!.model)).toBe(true);
     await page.setViewportSize({ width: 1440, height: 960 });
+    const beforeRename = await activeModel.evaluate(snapshot => snapshot!.model.getValue());
+    expect(beforeRename).toBe(requestedDraft);
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
 
     await page.getByRole("button", { name: "src", exact: true }).click({ button: "right" });
     await page.getByRole("menuitem", { name: "Rename", exact: true }).click();
@@ -89,7 +94,7 @@ test("Monaco diagnoses React and tracks workspace model changes", async ({ page 
     await expect.poll(() => activeModel.evaluate(snapshot => {
       const { editor, model } = snapshot!;
       return { path: editor.getModel()?.uri.path, value: editor.getValue(), disposed: model.isDisposed() };
-    })).toEqual({ path: "/mock-playground-1/renamed-src/App.tsx", value: `${original}\n// retained directory draft`, disposed: true });
+    })).toEqual({ path: "/mock-playground-1/renamed-src/App.tsx", value: beforeRename, disposed: true });
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
 

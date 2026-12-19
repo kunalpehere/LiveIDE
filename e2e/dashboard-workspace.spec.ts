@@ -1,20 +1,42 @@
 import { expect, test, type Page } from "@playwright/test";
+import { signInGuest } from "./workspace-fixture";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const table = (page: Page) => page.getByRole("region", { name: "Projects table" });
 const back = (page: Page) => page.getByRole("link", { name: "Back to Dashboard" });
 const dashboard = /\/dashboard$/;
 
-async function openAccount(page: Page) {
+async function openAccount(page: Page, pageErrors: string[]) {
   const account = button(page, "Account menu");
-  const menu = page.getByRole("menu");
-  await expect(async () => {
-    if (!await menu.isVisible()) {
-      await account.focus();
-      await account.press("Enter");
-    }
-    await expect(menu).toBeVisible({ timeout: 1800 });
-  }).toPass({ timeout: 25_000 });
+  const trigger = page.locator('button[aria-label="Account menu"]');
+  const menu = page.getByRole("menu", { name: "Account menu", exact: true });
+  try {
+    await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
+    await expect(account).toBeVisible();
+    await expect(account).toBeEnabled();
+    await expect(account).toHaveAttribute("aria-expanded", "false");
+    await account.focus();
+    await expect(account).toBeFocused();
+    await account.press("Enter");
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await expect(menu.getByRole("menuitem", { name: "Sign out" })).toBeVisible();
+  } catch (error) {
+    await test.info().attach("account-menu-state", {
+      contentType: "application/json",
+      body: JSON.stringify({
+        url: page.url(),
+        trigger: await trigger.evaluateAll(nodes => nodes.map(node => ({
+          expanded: node.getAttribute("aria-expanded"),
+          state: node.getAttribute("data-state"),
+          focused: document.activeElement === node,
+          disabled: node.matches(":disabled"),
+        }))),
+        menuVisible: await menu.isVisible(),
+        pageErrors,
+      }),
+    });
+    throw error;
+  }
   return menu;
 }
 
@@ -31,12 +53,17 @@ test("dashboard and workspace navigation protect drafts and report persisted upd
   test.setTimeout(420_000);
   // Exercise the workspace UI without starting a browser VM or downloading starter dependencies.
   await page.addInitScript(() => Object.defineProperty(window, "crossOriginIsolated", { value: false }));
+  const pageErrors: string[] = [];
+  page.on("pageerror", error => pageErrors.push(error.message));
+  page.on("console", message => {
+    if (message.type() === "error" && /hydrat/i.test(message.text())) pageErrors.push(message.text());
+  });
   const name = `Phase 6.4 disposable ${Date.now()}`;
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/auth/sign-in", { waitUntil: "domcontentloaded" });
-  await button(page, "Continue as guest").click({ timeout: 60_000 });
-  await expect(page).toHaveURL(dashboard, { timeout: 60_000 });
-  const accountMenu = await openAccount(page);
+  await signInGuest(page);
+  // Mount the dashboard with the verified session instead of using the sign-in page's client session state.
+  await page.goto("/dashboard");
+  const accountMenu = await openAccount(page, pageErrors);
   await expect(accountMenu.getByText("developer@localhost")).toBeVisible();
   await page.keyboard.press("Escape");
   console.info("[dashboard workspace] desktop account menu verified");
@@ -109,7 +136,7 @@ test("dashboard and workspace navigation protect drafts and report persisted upd
   await button(page, "Toggle project navigation").click();
   await expect(page.getByRole("dialog", { name: "Sidebar" }).getByRole("link", { name: "Projects" })).toBeVisible();
   await page.keyboard.press("Escape");
-  const mobileMenu = await openAccount(page);
+  const mobileMenu = await openAccount(page, pageErrors);
   await mobileMenu.getByRole("menuitem", { name: "Sign out" }).press("Enter");
   await expect(page).toHaveURL("/");
   await expect(page.getByRole("heading", { name: "Ship code together, directly from your browser." })).toBeVisible();
