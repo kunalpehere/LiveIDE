@@ -18,6 +18,8 @@
 /blob-report/
 /reports/
 /public/monaco/
+/apps/portfolio/public/monaco/
+/apps/portfolio/generated/
 
 # next.js
 /.next/
@@ -34,6 +36,7 @@ starter-templates/**/.angular/
 *.pem
 
 # debug
+debug.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

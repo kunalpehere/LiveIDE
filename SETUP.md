@@ -2,9 +2,27 @@
 
 ## Requirements
 
-Use Node.js 22 and npm. Browser execution requires a WebContainer-compatible browser with cross-origin isolation. Use a dedicated MongoDB replica set for persistent development and a separate test database for automated browser or recovery scenarios.
+Use Node.js 22 and npm. Browser execution requires a WebContainer-compatible browser with cross-origin isolation. For the full application, use a dedicated MongoDB replica set for persistent development and a separate test database for automated browser or recovery scenarios.
 
-## Installation
+## Portfolio demo
+
+From the repository root in a clean shell, install the locked dependencies and start the independent portfolio app.
+
+```bash
+npm ci --include=dev --ignore-scripts
+npm --prefix apps/portfolio run dev -- --hostname localhost --port 3812
+```
+
+For a local production run, stop the development server first, then use:
+
+```bash
+npm --prefix apps/portfolio run build
+npm --prefix apps/portfolio run start -- --hostname localhost --port 3812
+```
+
+In Windows PowerShell, use `npm.cmd` for the same commands. Open `http://localhost:3812` in a current desktop Chromium browser and select **Try Live Demo**. The app needs no environment file, database, OAuth credentials, or collaboration service. The build prepares local Monaco assets and the React starter. **Run** boots WebContainer and installs starter packages using the browser's network. **Save all** writes to browser storage, and **Export ZIP** includes current unsaved edits.
+
+## Complete application installation
 
 ```bash
 npm ci

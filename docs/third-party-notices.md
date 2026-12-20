@@ -12,6 +12,8 @@
 
 Keep the notices with the generated assets when publishing a build. Dependency licenses remain with their upstream packages. Framework and service logos may be subject to separate trademark terms.
 
+The portfolio demo uses fflate under the MIT License for browser-only ZIP exports. Its build copies the installed license into `public/monaco/notices/fflate-MIT.txt` in the portfolio app. [fflate](https://github.com/101arrowz/fflate)
+
 ## Next.js starter assets
 
 The favicon at `app/favicon.ico` and `public/file.svg`, `public/globe.svg`, `public/next.svg`, `public/vercel.svg`, and `public/window.svg` match the corresponding files from the Next.js `v15.3.3` starter template. The [upstream MIT copyright and permission notice](../public/licenses/next-template-MIT.txt) accompanies these files in the repository and the public asset distribution.

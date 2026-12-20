@@ -2,6 +2,7 @@
 import  {Footer}  from "@/features/home/footer";
 import  {Header}  from "@/features/home/header";
 import type { Metadata } from "next";
+import { LandingAuthActions } from "@/features/home/landing-auth-actions";
 
 export const metadata: Metadata = {
     title: {
@@ -17,7 +18,7 @@ export default function HomeLayout({
 }) {
     return (
         <div className="min-h-screen bg-background">
-            <Header />
+            <Header actions={<LandingAuthActions placement="header" />} />
             <main>{children}</main>
             <Footer />
         </div>

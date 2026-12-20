@@ -24,8 +24,9 @@ export function draftTemplate(template: TemplateFolder, projectId: string): Temp
   return visit(template);
 }
 
-export function useLivePreview({ projectId, template, phase, enabled, canEdit, writeFile, restart }: {
+export function useLivePreview({ projectId, template, mountSnapshot, phase, enabled, canEdit, writeFile, restart }: {
   projectId: string; template: TemplateFolder | null; phase: RuntimePhase; enabled: boolean; canEdit: boolean;
+  mountSnapshot?: TemplateFolder | null;
   writeFile: (path: string, content: string) => Promise<RuntimeSync | void>;
   restart: (template: TemplateFolder) => Promise<void>;
 }) {
@@ -40,10 +41,10 @@ export function useLivePreview({ projectId, template, phase, enabled, canEdit, w
     // ready runtime. Keep knowledge of other already-previewed drafts.
     if (baselineRun.current?.projectId === projectId && baselineRun.current.phase === phase) return;
     baselineRun.current = {projectId, phase};
-    const baseline = mountedDraft.current ?? template;
+    const baseline = mountSnapshot ?? mountedDraft.current ?? template;
     applied.current = baseline ? projectFiles(transformToWebContainerFormat(baseline)) : new Map();
     generation.current += 1;
-  }, [projectId, template, phase]);
+  }, [projectId, template, mountSnapshot, phase]);
 
   const sync = useCallback(async () => {
     if (!template || phase !== "ready" || !canEdit) return false;

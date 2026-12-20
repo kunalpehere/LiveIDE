@@ -24,17 +24,24 @@
 
 ## Overview
 
-LiveIDE gives developers a shared workspace for editing and running supported web projects without installing each project's runtime on their own machine. Collaborators can work in the same files while running their own previews and saving project changes to persistent storage.
+LiveIDE includes a complete collaborative application and an independent portfolio demo. Both provide a browser-based development environment with Monaco, a file explorer, a terminal, and live previews.
 
-## Features
+### Complete application
 
 - Edit code in Monaco and create, rename, or organize files and folders in the project explorer.
 - Collaborate in real time using Yjs over WebSockets, with remote cursors, selections, presence, and Follow mode.
 - Run development servers and commands in browser-based WebContainers with integrated xterm.js terminals.
-- Preview running applications alongside the editor and terminal.
-- Share workspaces through invitations with Owner, Editor, and Viewer permissions.
+- Sign in with Google or GitHub and share workspaces through invitations with Owner, Editor, and Viewer permissions.
 - Save projects to MongoDB with version-aware conflict handling and restorable snapshots.
+- Use Shared Runtime and Collaborative Notes in a shared workspace.
+- Connect GitHub for repository browsing, import, and publishing.
 - Enable Ollama for optional AI chat and on-demand inline suggestions with a configured model.
+
+### Portfolio demo
+
+Open a React TypeScript starter without an account. Edit files and folders, run commands in the browser terminal, and see changes in the live preview. Save the project to IndexedDB in the current browser, recover unsaved work after a same-tab refresh, reset to the starter, or download a ZIP with your current edits.
+
+The demo has no account-based cloud storage, real-time collaboration, or hosted AI. See the [portfolio demo setup](SETUP.md#portfolio-demo) to run it locally.
 
 ## Tech Stack
 
@@ -55,6 +62,7 @@ LiveIDE gives developers a shared workspace for editing and running supported we
 
 ```text
 app/                    Pages, route handlers, and layouts
+apps/portfolio/         Independent portfolio demo
 components/             Shared UI components
 features/               Editor, runtime, dashboard, and integrations
 lib/                    Shared server and client modules

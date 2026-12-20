@@ -1,0 +1,17 @@
+{
+  "name": "liveide-portfolio",
+  "version": "0.1.0",
+  "private": true,
+  "engines": { "node": "22.x" },
+  "scripts": {
+    "prepare:assets": "node ../../scripts/prepare-monaco.mjs && node scripts/prepare-starter.mjs",
+    "predev": "npm run prepare:assets",
+    "dev": "next dev",
+    "prebuild": "npm run prepare:assets",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "npm run prepare:assets && next typegen && tsc --noEmit",
+    "lint": "eslint app scripts e2e instrumentation.ts next.config.ts proxy.ts playwright.config.ts",
+    "test:e2e": "playwright test"
+  }
+}

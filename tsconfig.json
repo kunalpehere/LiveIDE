@@ -37,6 +37,8 @@
   ],
   "exclude": [
     "node_modules",
-    "starter-templates"
+    "starter-templates",
+    "apps/portfolio",
+    "reports"
   ]
 }

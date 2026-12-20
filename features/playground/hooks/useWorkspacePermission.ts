@@ -1,5 +1,5 @@
 import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import type { PlaygroundAccessRole } from "../lib/authorization";
+import type { PlaygroundAccessRole } from "../types/access";
 
 export const PERMISSION_INTERVAL_MS = 15_000;
 type Grant = PlaygroundAccessRole | "unavailable";

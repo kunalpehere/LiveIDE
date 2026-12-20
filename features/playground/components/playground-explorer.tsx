@@ -60,6 +60,7 @@ function EntryActionsButton({ name, ...props }: React.ComponentProps<typeof Butt
 interface TemplateFileTreeProps {
   data: TemplateItem
   canEdit: boolean
+  inline?: boolean
   onFileSelect?: (file: TemplateFile) => void
   selectedFile?: Pick<TemplateFile, "filename" | "fileExtension"> & { id?: string }
   title?: string
@@ -74,6 +75,7 @@ interface TemplateFileTreeProps {
 export function TemplateFileTree({
   data,
   canEdit,
+  inline = false,
   onFileSelect,
   selectedFile,
   title = "Files Explorer",
@@ -139,7 +141,7 @@ export function TemplateFileTree({
   }
 
   return (
-    <Sidebar>
+    <Sidebar collapsible={inline ? "none" : undefined}>
       <SidebarContent>
         <SidebarGroup>
           <ExplorerEntryMenu key={String(canEdit)} label="Workspace root actions"
@@ -192,7 +194,7 @@ export function TemplateFileTree({
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
-      <SidebarRail />
+      {!inline && <SidebarRail />}
 
       <NewFileDialog
         isOpen={canEdit && isNewFileDialogOpen}

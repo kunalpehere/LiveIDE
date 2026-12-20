@@ -7,6 +7,7 @@ const reported = new WeakSet<object>();
 
 export function reportClientError(source: ErrorSource, error: unknown, phase?: string): string | undefined {
   if (typeof window === "undefined") return;
+  if (document.querySelector('meta[name="liveide-monitoring"][content="local-only"]')) return;
   if (error && typeof error === "object") {
     if (reported.has(error)) return;
     reported.add(error);

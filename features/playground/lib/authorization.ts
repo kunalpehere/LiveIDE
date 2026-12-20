@@ -2,8 +2,9 @@ import "server-only";
 
 import { currentUser } from "@/features/auth/actions";
 import { db } from "@/lib/db";
+import type { PlaygroundAccessRole } from "../types/access";
 
-export type PlaygroundAccessRole = "OWNER" | "EDITOR" | "VIEWER";
+export type { PlaygroundAccessRole } from "../types/access";
 const roleRank: Record<PlaygroundAccessRole, number> = { VIEWER: 1, EDITOR: 2, OWNER: 3 };
 
 export class AuthenticationError extends Error {

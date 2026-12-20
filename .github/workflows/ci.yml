@@ -110,3 +110,37 @@ jobs:
           path: reports/storage-evaluation.json
           if-no-files-found: ignore
           retention-days: 14
+
+  portfolio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --include=dev --ignore-scripts
+
+      - name: Lint portfolio
+        run: npm --prefix apps/portfolio run lint
+
+      - name: Type-check portfolio
+        run: npm --prefix apps/portfolio run typecheck
+
+      - name: Build portfolio
+        run: npm --prefix apps/portfolio run build
+
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Verify portfolio browser workflows
+        run: npm --prefix apps/portfolio run test:e2e -- --grep-invert @live-runtime

@@ -39,6 +39,17 @@ it("cancels pending synchronization on disabling, Stop, project switch and unmou
   rerender({ ...base, projectId: "b", phase: "ready" }); await pause();
   rerender({ ...base, phase: "ready" }); unmount(); await pause(); expect(writeFile).not.toHaveBeenCalled();
 });
+
+it("syncs an edit reverted while a draft snapshot is mounting", async () => {
+  draft("mounted draft");
+  const mountSnapshot = draftTemplate(template, "a");
+  const props = { ...base, mountSnapshot, phase: "mounting" as "mounting" | "ready" };
+  const { rerender } = renderHook(input => useLivePreview(input), { initialProps: props });
+  act(() => draft("saved"));
+  rerender({ ...props, phase: "ready" });
+  await pause();
+  expect(writeFile).toHaveBeenCalledExactlyOnceWith("src/App.tsx", "saved");
+});
 it("requires an explicit run for dependency drafts and leaves them unsaved", async () => {
   const { result } = renderHook(() => useLivePreview(base)); act(() => draft('{"dependencies":{"x":"1"}}', "package.json")); await pause();
   expect(writeFile).not.toHaveBeenCalled();

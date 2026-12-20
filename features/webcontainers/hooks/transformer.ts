@@ -19,9 +19,7 @@ function processItem(item: TemplateItem): FileSystemTree[string] {
 }
 
 function transformItems(items: TemplateItem[]): FileSystemTree {
-  const result: FileSystemTree = {};
-  for (const item of items) result[itemName(item)] = processItem(item);
-  return result;
+  return Object.fromEntries(items.map(item => [itemName(item), processItem(item)]));
 }
 
 export function transformToWebContainerFormat(template: TemplateFolder): FileSystemTree {
